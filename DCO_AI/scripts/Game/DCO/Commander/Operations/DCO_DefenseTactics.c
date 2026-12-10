@@ -219,7 +219,7 @@ class DCO_DefenseTactics : Managed
 			if (!g || !g.GetOwner() || g.IsPlayerGroup() || g.IsMortar() || g.IsDedicatedTransport() || g.GetGroupObjective() != obj)
 				continue;
 			int task = g.GetTask();
-			if (task == DCO_EGroupTask.DEFEND || task == DCO_EGroupTask.GARRISON || g.m_iDCODefRole != DCO_EDefRole.NONE)
+			if ((task == DCO_EGroupTask.DEFEND || task == DCO_EGroupTask.GARRISON || g.m_iDCODefRole != DCO_EDefRole.NONE) && DCO_GroupJobs.Gate(cmd, g, DCO_EGroupJob.DEFEND | DCO_EGroupJob.GARRISON | DCO_EGroupJob.RESERVE, "def_tactic"))
 				outDefs.Insert(g);
 		}
 	}
@@ -819,7 +819,16 @@ class DCO_DefenseTactics : Managed
 	{
 		g.CompleteAllWaypoints();
 		vector face = look - pos;
-		DCO_GarrisonWaypoint gw = cmd.SpawnGarrisonWP(DCO_Util.Surface(pos), Math.Atan2(face[2], face[0]), DCO_Ctx.TuneForCmd(cmd, "def.place_r", 45.0), hold);
+		SCR_AIWaypoint gw;
+		if (DCO_GroupJobs.Allows(g, DCO_EGroupJob.GARRISON | DCO_EGroupJob.RESERVE))
+			gw = cmd.SpawnGarrisonWP(DCO_Util.Surface(pos), Math.Atan2(face[2], face[0]), DCO_Ctx.TuneForCmd(cmd, "def.place_r", 45.0), hold);
+		else
+		{
+			gw = cmd.SpawnDefendWP(DCO_Util.Surface(pos));
+			DCO_Perf.Count("def:place_no_garrison");
+			if (DCO_GroupJobs.LogDue(DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())) + "|place_no_garrison", 120.0))
+				Event(string.Format("def_place_no_garrison grp=%1 allowed=%2 pos=%3 -- Defend allowed, Garrison not: defend waypoint instead of a building", DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())), g.GetAllowedJobs(), DCO_Util.XZ(pos)));
+		}
 		if (gw)
 			g.MoveTo(gw, now);
 		if (hold)
@@ -1811,10 +1820,10 @@ class DCO_DefenseTactics : Managed
 		{
 			if (g.HasState(DCO_EGroupState.IN_CONTACT) || g.m_DCOBreak || g == p.m_Counter || !g.IsInfantry())
 				continue;
-			if (g.HasMG() && !mgGroup)
+			if (g.HasMG() && !mgGroup && DCO_GroupJobs.Gate(cmd, g, DCO_EGroupJob.SBF | DCO_EGroupJob.RESERVE, "def_spoil_abf"))
 				mgGroup = g;
 			DCO_Strength.OfGroup(SCR_AIGroup.Cast(g.GetOwner()), false, info);
-			if (info.m_fStrength > bestS)
+			if (info.m_fStrength > bestS && DCO_GroupJobs.Gate(cmd, g, DCO_EGroupJob.ATTACK | DCO_EGroupJob.RESERVE, "def_spoil_raid"))
 			{
 				bestS = info.m_fStrength;
 				raider = g;

@@ -21,6 +21,18 @@ modded class SCR_AISuppressionVolumeBase
 	    return true;
 	}
 }
+modded class SCR_AISuppressionVolumeBox
+{
+	override protected vector GetOutsideEdgePos(vector direction)
+	{
+		if (direction[0] == 0)
+		{
+			direction[0] = 0.000001;
+			DCO_Perf.Count("supp_vol:zero_dir");
+		}
+		return super.GetOutsideEdgePos(direction);
+	}
+}
 modded class SCR_AIGetSuppressionVolumeCenterPosition
 {
 	override ENodeResult EOnTaskSimulate(AIAgent owner, float dt)

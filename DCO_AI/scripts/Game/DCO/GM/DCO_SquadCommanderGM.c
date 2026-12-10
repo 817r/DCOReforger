@@ -34,6 +34,30 @@ class DCO_SquadCmdBoolAttribute : SCR_BaseEditorAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_SquadCommandGroupAttribute : DCO_SquadCmdBoolAttribute
+{
+	override protected bool Get(DCO_GroupUtilityComponent g) { return g.m_bDCOCommandGroup; }
+	override protected void Set(DCO_GroupUtilityComponent g, bool value)
+	{
+		AICommander_BaseComponent cmd = g.GetMyCommander();
+		if (!cmd)
+			return;
+		if (value)
+			cmd.DCO_PhysCmdSet(g, "gm");
+		else if (cmd.m_DCOCmdGroup == g)
+			cmd.DCO_PhysCmdSet(null, "gm");
+	}
+
+	override SCR_BaseEditorAttributeVar ReadVariable(Managed item, SCR_AttributesManagerEditorComponent manager)
+	{
+		DCO_GroupUtilityComponent g = GetSquad(item);
+		if (!g || !g.GetMyCommander() || !g.GetMyCommander().DCO_GT_PhysCmd())
+			return null;
+		return super.ReadVariable(item, manager);
+	}
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_SquadAllowReinforceAttribute : DCO_SquadCmdBoolAttribute
 {
 	override protected bool Get(DCO_GroupUtilityComponent g) { return g.CanReinforce(); }

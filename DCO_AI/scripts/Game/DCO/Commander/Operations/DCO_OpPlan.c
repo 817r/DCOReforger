@@ -778,9 +778,7 @@ class DCO_OpPlanner
 
 	protected bool EmptyNeutral(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent o)
 	{
-		if (!o || !o.GetOwner() || !o.GetOwnerFaction().IsEmpty() || !cmd.GetOps())
-			return false;
-		return cmd.GetOps().PerceivedNear(o.GetOwner().GetOrigin(), o.GetRadius() + 150.0) == 0;
+		return cmd.GetOps() && cmd.GetOps().EmptyNeutral(o);
 	}
 
 	protected CMD_AICommanderObjectiveComponent BlockerOf(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent o)
@@ -1018,8 +1016,29 @@ class DCO_OpPlanner
 			Ev(string.Format("op_branch_skip cmd=%1 from=%2 reason=no_better eff_main=%3 trigger=%4", cmd.GetCommanderUID(), ph.m_Main.GetLogName(), effMain.ToString(-1, 2), why));
 			string action = "none";
 			m_Op.m_fProgressAt = now;
+			int own = UnitsOn(cmd, ph.m_Main);
+			float enemy = Math.Max(Defenders(cmd, ph.m_Main), 1);
+			float ratio = own / enemy;
+			DCO_DoctrineRuntime rt = cmd.GetDoctrineRuntime();
+			if (rt && rt.GetEval(ph.m_Main))
+				ratio = ratio / Math.Max(rt.GetEval(ph.m_Main).m_fPosture, 1.0);
+			bool rel = cmd.IsAssaultReleased(ph.m_Main);
+			int pressed;
+			if (!cmd.GetTactics().GetPlan(ph.m_Main) && ratio >= DCO_Ctx.TuneForCmd(cmd, "op.press_eff", 1.5))
+			{
+				if (!rel)
+					cmd.DCO_AssaultGo(ph.m_Main, now, "op_stall");
+				pressed = cmd.GetTactics().Press(cmd, ph.m_Main, now);
+			}
+			if (pressed > 0)
+			{
+				action = "press";
+				float again = DCO_Ctx.TuneForCmd(cmd, "op.press_again_s", 90.0);
+				m_Op.m_fBranchSkipAt = now + again;
+				m_Op.m_fProgressAt = now - cmd.DCO_OpStallS() + again;
+			}
 			DCO_Perf.Count("op:stall_action_" + action);
-			Ev(string.Format("op_stall_action cmd=%1 obj=%2 action=%3 trigger=%4", cmd.GetCommanderUID(), ph.m_Main.GetLogName(), action, why));
+			Ev(string.Format("op_stall_action cmd=%1 obj=%2 action=%3 trigger=%4 ratio=%5 own=%6 enemy=%7 band=%8 n=%9", cmd.GetCommanderUID(), ph.m_Main.GetLogName(), action, why, ratio.ToString(-1, 2), own, enemy.ToString(-1, 1), DCO_Doctrine.BandName(Band(cmd, ph.m_Main)), pressed) + " rel=" + rel);
 			return;
 		}
 		vector from = cmd.DCO_AttackerCentroid();
@@ -1326,6 +1345,8 @@ class DCO_OpPlanner
 					continue;
 				DCO_EGroupTask gt = g.GetTask();
 				if (gt != DCO_EGroupTask.NONE && gt != DCO_EGroupTask.PATROL)
+					continue;
+				if (g.m_bDCOReserve && !cmd.IsAllIn() && !cmd.DCO_ReserveOnly())
 					continue;
 				if (!DCO_GroupJobs.Gate(cmd, g, 4, "op_contact_fix"))
 					continue;

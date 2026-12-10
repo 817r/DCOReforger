@@ -178,6 +178,18 @@ class DCO_AmmoUtility
 		return spareScale;
 	}
 
+	static bool AimSave(SCR_AIUtilityComponent utility, BaseWeaponComponent weapon, float dist)
+	{
+		if (!utility || !weapon || dist < DCO_Stress.CloseM(utility))
+			return false;
+		if (DCO_Stress.T(utility, "ammo.aim_save", 1.0) <= 0)
+			return false;
+		if (SuppressBudget(utility, weapon) != 0 || Supplied(utility) > 0)
+			return false;
+		DCO_Perf.Count("ammo:aim_save");
+		return true;
+	}
+
 	protected static bool IsMagicMag(SCR_AIUtilityComponent utility)
 	{
 		return DCO_AIConfigComponent.MagicMagOf(utility);

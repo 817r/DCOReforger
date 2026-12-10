@@ -78,6 +78,13 @@ modded class SCR_AICombatComponent
 	}
 	float m_fDCORetFireUntil_ms = -1;
 
+	float DCO_RetfireChance()
+	{
+		if (DCO_Stress.T(m_Utility, "agg.retfire", 1.0) <= 0)
+			return 0;
+		return Math.Min(DCO_Stress.T(m_Utility, "tm.retfire_chance", 0.3) * DCO_PersonalityCombatUtility.GetReturnFireChanceScale(m_Utility) * Math.Clamp(DCO_Stress.Aggr(m_Utility) / 2.5, 0.5, 2.0), 0.9);
+	}
+
 	void DCO_ReturnFireUnseen(vector shooterPos)
 	{
 		if (!m_Utility || !m_Utility.m_OwnerEntity)
@@ -107,9 +114,7 @@ modded class SCR_AICombatComponent
 			return;
 		}
 		m_fDCORetFireAt_ms = now;
-		float rfChance = 0;
-		if (DCO_Stress.T(m_Utility, "agg.retfire", 1.0) > 0)
-			rfChance = Math.Min(DCO_Stress.T(m_Utility, "tm.retfire_chance", 0.3) * DCO_PersonalityCombatUtility.GetReturnFireChanceScale(m_Utility) * Math.Clamp(DCO_Stress.Aggr(m_Utility) / 2.5, 0.5, 2.0), 0.9);
+		float rfChance = DCO_RetfireChance();
 		if (Math.RandomFloat01() >= rfChance)
 		{
 			DCO_Perf.Count("tm:retfire_skip_roll");
@@ -204,6 +209,8 @@ modded class SCR_AICombatComponent
 	bool m_bDCOFort;
 	IEntity m_DCOFortTgt;
 	float m_fDCOAtGateLogAt_ms;
+	float m_fDCOAtSoftRollAt_ms;
+	bool m_bDCOAtSoftOk;
 	protected float m_fDCOEngageInfantry = -1;
 	protected float m_fDCOEngageVehicle = -1;
 	protected bool m_bDCOCloseCombat;
@@ -228,11 +235,16 @@ modded class SCR_AICombatComponent
 				m_DCOEngageConfig = DCO_GroupConfigComponent.Cast(group.FindComponent(DCO_GroupConfigComponent));
 		}
 
-		if (!m_DCOEngageConfig)
-			return;
+		if (m_DCOEngageConfig)
+		{
+			infantry = m_DCOEngageConfig.GetEngagementDistanceInfantry();
+			vehicle = m_DCOEngageConfig.GetEngagementDistanceVehicle();
+		}
 
-		infantry = m_DCOEngageConfig.GetEngagementDistanceInfantry();
-		vehicle = m_DCOEngageConfig.GetEngagementDistanceVehicle();
+		BaseWeaponComponent w = GetCurrentWeapon();
+		if (!w || m_CurrentTurretController)
+			return;
+		infantry = Math.Min(infantry, DCO_LongRange.MaxRange(w.GetWeaponType()));
 	}
 
 	override void SetTargetSelectionProperties(bool closeCombat)
@@ -771,7 +783,13 @@ modded class SCR_AICombatComponent
 		float engageInfantry, engageVehicle;
 		DCO_ResolveEngagement(engageInfantry, engageVehicle);
 		if (engageInfantry != m_fDCOEngageInfantry || engageVehicle != m_fDCOEngageVehicle)
+		{
 			SetTargetSelectionProperties(m_bDCOCloseCombat);
+			DCO_Perf.Count("lr:fire_range_set");
+			if (DCO_Log.On(DCO_ELogChannel.COMBAT, DCO_ELogLevel.DEBUG))
+				DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.DEBUG, DCO_Log.IdUnit(ownerEntity), string.Format("fire_range unit=%1 infantry_m=%2 vehicle_m=%3 weapon=%4",
+					DCO_Log.IdUnit(ownerEntity), Math.Round(engageInfantry), Math.Round(engageVehicle), typename.EnumToString(EWeaponType, GetSelectedWeaponType())));
+		}
 
 		SCR_ChimeraAIAgent myAgent = GetAiAgent();
 		float agentThreat = m_Utility.m_ThreatSystem.GetThreatMeasure();
@@ -1034,24 +1052,40 @@ modded class SCR_AICombatComponent
 
 		perceptionFactor *= DCO_NightPerc();
 
+		m_fDCOPercF = perceptionFactor;
+		DCO_PercProbe(perceptionComp, threatSystem);
 		perceptionComp.SetPerceptionFactor(perceptionFactor);
 	}
 
 	protected IEntity m_DCOIdentLast;
+	protected float m_fDCOPercF = 1.0;
+	protected float m_fDCOProbeNext_ms;
+	protected float m_fDCOIdentLog_ms;
+	protected IEntity m_DCOPendEnt;
+	protected IEntity m_DCOPendSkip;
+	protected float m_fDCOPendAt_ms;
+	protected float m_fDCOPendSeen_ms;
+	protected bool m_bDCOPendLogged;
 
-	protected void DCO_LogIdent(BaseTarget t)
+	protected bool DCO_PercEnemy(IEntity te)
 	{
-		if (!t || !m_Utility || !m_Utility.m_OwnerEntity || !DCO_Util.IsNight())
-			return;
-		IEntity te = t.GetTargetEntity();
-		if (!te || te == m_DCOIdentLast)
-			return;
-		m_DCOIdentLast = te;
-		DCO_Perf.Count("night:ident");
+		FactionAffiliationComponent mf = FactionAffiliationComponent.Cast(m_Utility.m_OwnerEntity.FindComponent(FactionAffiliationComponent));
+		Faction tf = DCO_Util.SeenFaction(te);
+		if (!mf || !tf || !mf.GetAffiliatedFaction())
+			return false;
+		return mf.GetAffiliatedFaction().IsFactionEnemy(tf);
+	}
+
+	protected string DCO_PercTgtStr(BaseTarget t, IEntity te)
+	{
 		float illum = -1.0;
+		float vis = -1.0;
 		PerceivableComponent tp = t.GetPerceivableComponent();
 		if (tp)
+		{
 			illum = tp.GetIlluminationFactor();
+			vis = tp.GetVisualRecognitionFactor();
+		}
 		string stance = "-";
 		float speed = -1.0;
 		ChimeraCharacter ch = ChimeraCharacter.Cast(te);
@@ -1060,8 +1094,78 @@ modded class SCR_AICombatComponent
 			stance = typename.EnumToString(ECharacterStance, ch.GetCharacterController().GetStance());
 			speed = DCO_Stance.Speed(ch.GetCharacterController());
 		}
+		float rd, ri;
+		t.GetAccumulatedRecognition(rd, ri);
+		float expo = t.GetExposure();
+		return string.Format(" tgt_illum=%1 tgt_vis=%2 tgt_stance=%3 tgt_speed=%4 exposure=%5 recog_d=%6 recog_i=%7", illum.ToString(-1, 3), vis.ToString(-1, 2), stance, speed.ToString(-1, 1), expo.ToString(-1, 2), rd.ToString(-1, 2), ri.ToString(-1, 2));
+	}
+
+	protected void DCO_PercProbe(PerceptionComponent pc, SCR_AIThreatSystem ts)
+	{
+		float now = GetGame().GetWorld().GetWorldTime();
+		if (now < m_fDCOProbeNext_ms)
+			return;
+		m_fDCOProbeNext_ms = now + 500.0;
+		if (!m_Utility || !m_Utility.m_OwnerEntity || !DCO_Log.On(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO))
+			return;
+		BaseTarget t = pc.GetClosestTarget(ETargetCategory.DETECTED, 2.0, 2.0);
+		IEntity te;
+		if (t)
+			te = t.GetTargetEntity();
+		if (!te || te == m_DCOPendSkip)
+			return;
+		if (te != m_DCOPendEnt || now - m_fDCOPendSeen_ms > 3000.0)
+		{
+			if (!DCO_PercEnemy(te))
+			{
+				m_DCOPendSkip = te;
+				return;
+			}
+			m_DCOPendEnt = te;
+			m_fDCOPendAt_ms = now;
+			m_fDCOPendSeen_ms = now;
+			m_bDCOPendLogged = false;
+			return;
+		}
+		m_fDCOPendSeen_ms = now;
+		if (m_bDCOPendLogged || now - m_fDCOPendAt_ms < 5000.0)
+			return;
+		m_bDCOPendLogged = true;
+		DCO_Perf.Count("perc:slow");
+		float pendS = (now - m_fDCOPendAt_ms) * 0.001;
 		float dist = vector.Distance(m_Utility.m_OwnerEntity.GetOrigin(), te.GetOrigin());
-		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(m_Utility.m_OwnerEntity), string.Format("perc_ident unit=%1 tgt=%2 dist=%3 tgt_illum=%4 tgt_stance=%5 tgt_speed=%6 f=%7 visible=%8", DCO_Log.IdUnit(m_Utility.m_OwnerEntity), DCO_Log.IdUnit(te), Math.Round(dist), illum.ToString(-1, 3), stance, speed.ToString(-1, 1), m_fDCONightF.ToString(-1, 2), DCO_Util.B01(IsTargetVisible(t))));
+		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(m_Utility.m_OwnerEntity), string.Format("perc_slow unit=%1 tgt=%2 pend_s=%3 dist=%4 state=%5 pf=%6 f=%7", DCO_Log.IdUnit(m_Utility.m_OwnerEntity), DCO_Log.IdUnit(te), pendS.ToString(-1, 1), Math.Round(dist), typename.EnumToString(EAIThreatState, ts.GetState()), m_fDCOPercF.ToString(-1, 2), m_fDCONightF.ToString(-1, 2)) + DCO_PercTgtStr(t, te));
+	}
+
+	protected void DCO_LogIdent(BaseTarget t)
+	{
+		if (!t || !m_Utility || !m_Utility.m_OwnerEntity)
+			return;
+		IEntity te = t.GetTargetEntity();
+		if (!te || te == m_DCOIdentLast)
+			return;
+		m_DCOIdentLast = te;
+		float now = GetGame().GetWorld().GetWorldTime();
+		float detS = -1.0;
+		if (te == m_DCOPendEnt)
+		{
+			if (now - m_fDCOPendSeen_ms < 3000.0)
+				detS = (now - m_fDCOPendAt_ms) * 0.001;
+			m_DCOPendEnt = null;
+		}
+		DCO_Perf.Count("perc:ident");
+		bool night = DCO_Util.IsNight();
+		if (night)
+			DCO_Perf.Count("night:ident");
+		else if (now < m_fDCOIdentLog_ms)
+			return;
+		m_fDCOIdentLog_ms = now + 5000.0;
+		string state = "-";
+		if (m_Utility.m_ThreatSystem)
+			state = typename.EnumToString(EAIThreatState, m_Utility.m_ThreatSystem.GetState());
+		float sinceSide = t.GetTimeSinceSideRecognized();
+		float dist = vector.Distance(m_Utility.m_OwnerEntity.GetOrigin(), te.GetOrigin());
+		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(m_Utility.m_OwnerEntity), string.Format("perc_ident unit=%1 tgt=%2 dist=%3 state=%4 pf=%5 det_s=%6 since_side=%7 f=%8 visible=%9", DCO_Log.IdUnit(m_Utility.m_OwnerEntity), DCO_Log.IdUnit(te), Math.Round(dist), state, m_fDCOPercF.ToString(-1, 2), detS.ToString(-1, 1), sinceSide.ToString(-1, 1), m_fDCONightF.ToString(-1, 2), DCO_Util.B01(IsTargetVisible(t))) + DCO_PercTgtStr(t, te));
 	}
 
 	protected float m_fDCONightF = 1.0;

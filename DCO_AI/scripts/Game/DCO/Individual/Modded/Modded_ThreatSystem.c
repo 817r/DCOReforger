@@ -223,8 +223,24 @@ modded class SCR_AIThreatSystem
 		grp.GetGroupUtilityComponent().DCO_NoteUnderFire();
 	}
 
+	protected void DCO_GunnerIncoming(vector shooterPos, IEntity shooter)
+	{
+		if (shooterPos == vector.Zero || !m_Combat || !m_Utility.m_AIInfo || !m_Utility.m_AIInfo.HasUnitState(EUnitState.IN_TURRET))
+			return;
+		if (!DCO_RetfireOn() || !DCO_UnseenForRetfire(shooter))
+			return;
+		if (Math.RandomFloat01() >= m_Combat.DCO_RetfireChance())
+		{
+			DCO_Perf.Count("veh:incoming_skip_roll");
+			return;
+		}
+		DCO_VehicleActive.NoteIncoming(m_Utility, shooterPos);
+	}
+
 	void DCO_ThreatImpact(int count, float w, vector shooterPos, IEntity shooter, bool aim = true)
 	{
+		if (w > 0)
+			DCO_GunnerIncoming(shooterPos, shooter);
 		if (w <= 0 || DCO_VehicleCombat.IsProtectedFromBullets(m_Utility.m_OwnerEntity))
 			return;
 		DCO_NoteUnderFire(shooterPos, shooter);
@@ -251,6 +267,8 @@ modded class SCR_AIThreatSystem
 
 	void DCO_ThreatFlyby(int count, float w, vector shooterPos, IEntity shooter)
 	{
+		if (w > 0)
+			DCO_GunnerIncoming(shooterPos, shooter);
 		if (w <= 0 || DCO_VehicleCombat.IsProtectedFromBullets(m_Utility.m_OwnerEntity))
 			return;
 		DCO_NoteUnderFire(shooterPos, shooter);

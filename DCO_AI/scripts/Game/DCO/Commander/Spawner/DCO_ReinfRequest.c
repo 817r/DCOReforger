@@ -102,6 +102,8 @@ class DCO_ReinfBoard
 	float m_fReconFilledAt = -100000;
 	float m_fTruckFilledAt = -100000;
 	float m_fTruckToldAt = -100000;
+	int m_iAmmoTrucks;
+	int m_iTroopTrucks;
 	ref DCO_ReinfRequest m_Strength;
 	ref DCO_ReinfRequest m_Capability;
 	float m_fCapSince = -1;
@@ -416,7 +418,13 @@ class DCO_ReinfBoard
 		if (r.m_iKind == 2 && r.m_sType == "RECON")
 			m_fReconFilledAt = now;
 		if (r.m_iKind == 2 && DCO_ReinfRequest.IsTruck(r.m_sType))
+		{
 			m_fTruckFilledAt = now;
+			if (r.m_sType == "AMMO_TRUCK")
+				m_iAmmoTrucks++;
+			else
+				m_iTroopTrucks++;
+		}
 		DCO_Perf.Count("reinf:filled");
 		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("reinf_filled cmd=%1 id=%2 kind=%3 spawner=%4 groups=%5 waited_s=%6", m_sUID, r.m_iId, r.KindName(), r.m_sSpawner, r.m_iArrived, Math.Round(now - r.m_fCreated)));
 		r.m_bCancelled = true;
@@ -1047,6 +1055,12 @@ class DCO_ReinfBoard
 		if (capType.IsEmpty() && cmd.GetLogistics() && (m_Capability || now - m_fTruckFilledAt >= T(cmd, "reinf.truck_gap_s", 300.0)))
 		{
 			capType = cmd.GetLogistics().WantVehicle(cmd, now);
+			float truckMax = T(cmd, "reinf.truck_max", 3.0);
+			if (!m_Capability && truckMax > 0 && ((capType == "AMMO_TRUCK" && m_iAmmoTrucks >= truckMax) || (capType == "TROOP_TRUCK" && m_iTroopTrucks >= truckMax)))
+			{
+				Suppress("truck_cap_" + capType, now);
+				capType = string.Empty;
+			}
 			if (!capType.IsEmpty())
 			{
 				capPrio = 0;

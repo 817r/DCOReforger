@@ -1,6 +1,18 @@
 modded class SCR_AIWaypoint
 {
 	protected float m_fDCOSetupUntilS;
+	bool m_bDCOSeen;
+	bool m_bDCOOwned;
+	bool m_bDCOFree;
+	AIGroup m_DCOLastGrp;
+
+	static SCR_AIWaypoint DCO_Own(IEntity e)
+	{
+		SCR_AIWaypoint wp = SCR_AIWaypoint.Cast(e);
+		if (wp)
+			wp.m_bDCOOwned = true;
+		return wp;
+	}
 
 	bool DCO_WantsSetupDialog() { return false; }
 

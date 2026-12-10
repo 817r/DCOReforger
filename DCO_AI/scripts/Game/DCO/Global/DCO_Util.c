@@ -1010,6 +1010,19 @@ class DCO_Util
 		return !master || (master.DCO_GetPlayerRoles() & 16) == 0;
 	}
 
+	static Faction SeenFaction(IEntity e)
+	{
+		if (!e)
+			return null;
+		Faction f = SCR_AIFactionHandling.GetEntityPerceivedFaction(e);
+		if (f)
+			return f;
+		FactionAffiliationComponent fa = FactionAffiliationComponent.Cast(e.FindComponent(FactionAffiliationComponent));
+		if (fa)
+			return fa.GetAffiliatedFaction();
+		return null;
+	}
+
 	static FactionKey FactionKeyOf(IEntity ent, bool useDefault)
 	{
 		if (!ent)

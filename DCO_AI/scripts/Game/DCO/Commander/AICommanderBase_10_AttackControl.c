@@ -11,6 +11,8 @@ modded class AICommander_BaseComponent
 	{
 		ResetSyncState(obj);
 		obj.SetObjectiveState(m_sFactionKey, CMD_EObjectiveState.PENDING);
+		DCO_Perf.Count("obj_reset_restart");
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("obj_reset_restart cmd=%1 obj=%2", m_sCommanderUID, obj.GetLogName()));
 	}
 
 	bool DCO_ReinforceAssault(CMD_AICommanderObjectiveComponent obj, float worldTime, bool force = false)
@@ -33,7 +35,7 @@ modded class AICommander_BaseComponent
 			return false;
 		m_mDCOReinforceAt.Set(obj, worldTime + 60.0);
 
-		DCO_GroupUtilityComponent g = FindBestIdleGroupForTask(DCO_EGroupTask.REINFORCE, obj.GetOwner().GetOrigin(), false, obj);
+		DCO_GroupUtilityComponent g = FindBestIdleGroupForTask(DCO_EGroupTask.REINFORCE, obj.GetOwner().GetOrigin(), false, obj, -1, false, 0, 129);
 		if (!g || g.GetGroupObjective() == obj || g.IsInTransport())
 			return false;
 		bool main = m_Ops && m_Ops.GetMainEffort() == obj;
@@ -93,6 +95,8 @@ modded class AICommander_BaseComponent
 
 	protected void DCO_AttackWatchdog(float worldTime)
 	{
+		if (DCO_PlayerComms.EmptyServerMode() > 0)
+			return;
 		bool active = false;
 		foreach (CMD_AICommanderObjectiveComponent o : m_aObjective)
 		{
@@ -177,7 +181,7 @@ modded class AICommander_BaseComponent
 	{
 		if (!obj)
 			return false;
-		DCO_GroupUtilityComponent g = FindBestIdleGroupForTask(DCO_EGroupTask.REINFORCE, obj.GetOwner().GetOrigin(), false, obj);
+		DCO_GroupUtilityComponent g = FindBestIdleGroupForTask(DCO_EGroupTask.REINFORCE, obj.GetOwner().GetOrigin(), false, obj, -1, false, 0, 129);
 		return g && g.GetGroupObjective() != obj && !g.IsInTransport();
 	}
 

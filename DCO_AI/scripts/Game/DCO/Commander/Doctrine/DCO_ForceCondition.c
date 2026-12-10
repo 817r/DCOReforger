@@ -80,14 +80,54 @@ class DCO_DoctrineRuntime
 			err = 0.6;
 		}
 		FactionKey fk = cmd.GetCommanderFactionKey();
-		int seeded;
-		foreach (CMD_AICommanderObjectiveComponent obj : mgr.m_aObjective)
+		array<CMD_AICommanderObjectiveComponent> objs = {};
+		array<int> counts = {};
+		foreach (CMD_AICommanderObjectiveComponent o : mgr.m_aObjective)
 		{
-			if (!obj || obj.IsCapturedBy(fk))
+			if (!o || !o.GetOwner() || o.IsCapturedBy(fk))
 				continue;
-			int friendly;
-			int enemy;
-			obj.CountNearbyUnitsCached(obj.GetRadius() + 150, fk, friendly, enemy);
+			objs.Insert(o);
+			counts.Insert(0);
+		}
+		Faction mine;
+		if (GetGame().GetFactionManager())
+			mine = GetGame().GetFactionManager().GetFactionByKey(fk);
+		array<AIAgent> agents = {};
+		AIWorld aiWorld = GetGame().GetAIWorld();
+		if (aiWorld && mine)
+			aiWorld.GetAIAgents(agents);
+		int counted;
+		foreach (AIAgent a : agents)
+		{
+			if (!SCR_ChimeraAIAgent.Cast(a))
+				continue;
+			IEntity soldier = a.GetControlledEntity();
+			if (!soldier || !DCO_Util.IsAlive(soldier))
+				continue;
+			FactionAffiliationComponent fa = FactionAffiliationComponent.Cast(soldier.FindComponent(FactionAffiliationComponent));
+			if (!fa || !fa.GetAffiliatedFaction() || !mine.IsFactionEnemy(fa.GetAffiliatedFaction()))
+				continue;
+			vector sp = soldier.GetOrigin();
+			int best = -1;
+			float bestD = float.MAX;
+			foreach (int oi, CMD_AICommanderObjectiveComponent near : objs)
+			{
+				float d = vector.DistanceXZ(sp, near.GetOwner().GetOrigin());
+				if (d <= near.GetRadius() + 150 && d < bestD)
+				{
+					bestD = d;
+					best = oi;
+				}
+			}
+			if (best < 0)
+				continue;
+			counts[best] = counts[best] + 1;
+			counted++;
+		}
+		int seeded;
+		foreach (int si, CMD_AICommanderObjectiveComponent obj : objs)
+		{
+			int enemy = counts[si];
 			if (enemy <= 0)
 				continue;
 			DCO_ObjectiveIntel intel = cmd.GetOps().GetIntel(obj);
@@ -95,12 +135,13 @@ class DCO_DoctrineRuntime
 				continue;
 			intel.m_fDefenders = Math.Max(1, Math.Round(enemy * (1 + Math.RandomFloat(-err, err))));
 			intel.m_fSeed = intel.m_fDefenders;
+			intel.m_fSeedAt = now;
 			intel.m_fConfidence = conf;
 			intel.m_fUpdated = now;
 			intel.m_bEverSeen = true;
 			seeded++;
 		}
-		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), "prebattle_intel cmd=" + cmd.GetCommanderUID() + " level=" + levelName + " seeded=" + seeded.ToString() + " conf=" + conf.ToString(-1, 2));
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), "prebattle_intel cmd=" + cmd.GetCommanderUID() + " level=" + levelName + " seeded=" + seeded.ToString() + " conf=" + conf.ToString(-1, 2) + " enemies=" + counted.ToString());
 	}
 
 	DCO_ForceEval GetEval(CMD_AICommanderObjectiveComponent obj)
@@ -138,7 +179,9 @@ class DCO_DoctrineRuntime
 			if (task == DCO_EGroupTask.NONE || task == DCO_EGroupTask.PATROL)
 				idle += GroupStrength(g, false);
 		}
-		float committable = Math.Max(0, idle - reserveFloor);
+		float idleOwn = idle;
+		idle += cmd.DCO_DraftableStrength();
+		float committable = Math.Max(0, Math.Min(idle, idleOwn + cmd.DCO_DefenderMen() - reserveFloor));
 		if (!m_bSeeded)
 		{
 			m_bSeeded = true;
@@ -205,6 +248,7 @@ class DCO_DoctrineRuntime
 
 		float enemy = intel.m_fDefenders;
 		bool moving = false;
+		float compLive;
 		CMD_ThreatResponseComponent tr = cmd.GetThreatResponseComponent();
 		if (tr)
 		{
@@ -212,11 +256,20 @@ class DCO_DoctrineRuntime
 			{
 				if (!t || now - t.m_fLastUpdateTime > 300 || vector.DistanceXZ(t.m_vBelievedPos, p) > r)
 					continue;
-				enemy += 0.5 * (t.m_iMG + t.m_iAT) + 4 * t.m_iVehicle + 8 * t.m_iArmor;
+				compLive += 0.5 * (t.m_iMG + t.m_iAT) + 4 * t.m_iVehicle + 8 * t.m_iArmor;
 				if (t.m_vVelocity.Length() > 1.0)
 					moving = true;
 			}
 		}
+		float compStored;
+		if (intel.m_fCompAt >= 0 && now - intel.m_fCompAt <= 600)
+			compStored = 0.5 * (intel.m_iMG + intel.m_iAT) + 4 * intel.m_iVehicle + 8 * intel.m_iArmorN;
+		if (compStored > compLive)
+		{
+			DCO_Perf.Count("intel:comp_stored");
+			compLive = compStored;
+		}
+		enemy += compLive;
 		if (intel.m_bArmor && enemy < intel.m_fDefenders + 8)
 			enemy += 8;
 		e.m_fEnemy = enemy;

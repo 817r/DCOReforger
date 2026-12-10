@@ -561,7 +561,17 @@ modded class AICommander_BaseComponent
 
 	protected void DCO_PresetSync5()
 	{
-		m_fReservePercent = DCO_PF("ReservePercent", m_fReservePercent, 0, 50);
+		int rsApplied = m_iDCOPApplied;
+		m_iReserveSquads = DCO_PI("ReserveSquads", m_iReserveSquads, 0, 10);
+		float oldPct;
+		if (m_iDCOPMode != 1 && m_iDCOPApplied == rsApplied && m_DCOPLoad.ReadValue("ReservePercent", oldPct))
+		{
+			m_iReserveSquads = Math.Clamp(Math.Round(oldPct / 10.0), 0, 10);
+			m_iDCOPApplied++;
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_policy_migrated cmd=%1 percent=%2 squads=%3 src=preset", m_sCommanderUID, oldPct, m_iReserveSquads));
+		}
+		if (m_iDCOPMode != 1 && m_iDCOPApplied != rsApplied)
+			m_bDCOReserveMigrated = true;
 		m_bAllIn = DCO_PB("AllIn", m_bAllIn);
 		m_bAllInRearDefenders = DCO_PB("AllInRearDefenders", m_bAllInRearDefenders);
 	}
@@ -634,6 +644,9 @@ modded class AICommander_BaseComponent
 	protected void DCO_PresetSync12()
 	{
 		m_bEnablePreemption = DCO_PB("EnablePreemption", m_bEnablePreemption);
+		m_bDCOPhaseReverse = DCO_PB("PhaseReverse", m_bDCOPhaseReverse);
+		m_bDCOPhysCmd = DCO_PB("PhysicalCommander", m_bDCOPhysCmd);
+		m_bDCOPhysCmdAuto = DCO_PB("PhysicalCommanderAuto", m_bDCOPhysCmdAuto);
 		m_fPreemptionMargin = DCO_PF("PreemptionMargin", m_fPreemptionMargin, 0, 100000);
 		m_fPreemptionCooldown = DCO_PF("PreemptionCooldown", m_fPreemptionCooldown, 0, 100000);
 	}

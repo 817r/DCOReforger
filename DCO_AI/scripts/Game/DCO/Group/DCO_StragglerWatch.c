@@ -10,6 +10,9 @@ class DCO_StragglerEntry
 	float m_fStillSince_ms;
 	float m_fNextPull_ms;
 	SCR_AIMoveIndividuallyBehavior m_Regroup;
+	int m_iUnstuck;
+	float m_fUnstuckAt_ms;
+	bool m_bUnstuckSkipLogged;
 }
 
 class DCO_StragglerWatch
@@ -161,7 +164,8 @@ class DCO_StragglerWatch
 
 			if (e.m_bStuck)
 			{
-				TrySplit(group, agent, c, util, e, dist, now_ms, grpContact, grpBusy);
+				if (!TryUnstuck(group, agent, c, util, e, leader, leaderPos, dist, limit, now_ms, grpContact))
+					TrySplit(group, agent, c, util, e, dist, now_ms, grpContact, grpBusy);
 				continue;
 			}
 
@@ -188,7 +192,8 @@ class DCO_StragglerWatch
 				if (e.m_iRetries >= 1)
 				{
 					e.m_bStuck = true;
-					TrySplit(group, agent, c, util, e, dist, now_ms, grpContact, grpBusy);
+					if (!TryUnstuck(group, agent, c, util, e, leader, leaderPos, dist, limit, now_ms, grpContact))
+						TrySplit(group, agent, c, util, e, dist, now_ms, grpContact, grpBusy);
 					continue;
 				}
 
@@ -271,6 +276,120 @@ class DCO_StragglerWatch
 			DCO_Log.IdGroup(group), DCO_Log.IdUnit(c), Math.Round(dist), action, Math.Round(far_ms / 1000.0), group.GetCurrentWaypoint() != null) + extra);
 	}
 
+	protected static float NearestPlayerDist(vector pos)
+	{
+		float best = float.MAX;
+		PlayerManager pm = GetGame().GetPlayerManager();
+		if (!pm)
+			return best;
+		array<int> ids = {};
+		pm.GetPlayers(ids);
+		foreach (int id : ids)
+		{
+			IEntity pe = pm.GetPlayerControlledEntity(id);
+			if (!pe)
+				continue;
+			float d = vector.Distance(pe.GetOrigin(), pos);
+			if (d < best)
+				best = d;
+		}
+		return best;
+	}
+
+	protected void UnstuckSkip(AIGroup group, ChimeraCharacter c, DCO_StragglerEntry e, float dist, float now_ms, string why)
+	{
+		DCO_Perf.Count("straggler:unstuck_skip_" + why);
+		if (e.m_bUnstuckSkipLogged)
+			return;
+		e.m_bUnstuckSkipLogged = true;
+		ActionLog(group, c, dist, "unstuck_skip", now_ms - e.m_fFarSince_ms, DCO_ELogLevel.INFO, " why=" + why + " step=" + e.m_iUnstuck.ToString());
+	}
+
+	protected bool TryUnstuck(AIGroup group, AIAgent agent, ChimeraCharacter c, SCR_AIUtilityComponent util, DCO_StragglerEntry e, IEntity leader, vector leaderPos, float dist, float cohesion, float now_ms, bool grpContact)
+	{
+		if (!Replication.IsServer() || DCO_Ctx.TuneFor(group, "strag.unstuck", 1.0) <= 0 || e.m_iUnstuck >= 2)
+			return false;
+		float wait_ms = DCO_Ctx.TuneFor(group, "strag.unstuck_s", 45.0) * 1000.0;
+		if (now_ms - e.m_fStillSince_ms < wait_ms || (e.m_iUnstuck > 0 && now_ms - e.m_fUnstuckAt_ms < wait_ms))
+			return true;
+		bool memberContact = util.m_ThreatSystem && util.m_ThreatSystem.GetState() == EAIThreatState.THREATENED;
+		if (grpContact || memberContact)
+		{
+			UnstuckSkip(group, c, e, dist, now_ms, "contact");
+			return false;
+		}
+		vector myPos = c.GetOrigin();
+		vector base = myPos;
+		float radius = 6.0;
+		string step = "unstuck_nudge";
+		if (e.m_iUnstuck == 0)
+		{
+			vector dir = leaderPos - myPos;
+			dir[1] = 0;
+			if (dir.LengthSq() > 1.0)
+			{
+				dir.Normalize();
+				base = myPos + dir * 4.0;
+			}
+		}
+		else
+		{
+			step = "unstuck_rejoin";
+			radius = 8.0;
+			base = leaderPos;
+			float bestD = float.MAX;
+			array<AIAgent> mates = {};
+			group.GetAgents(mates);
+			foreach (AIAgent m : mates)
+			{
+				if (!m || m == agent || !m.GetControlledEntity())
+					continue;
+				float md = vector.Distance(m.GetControlledEntity().GetOrigin(), myPos);
+				if (md < bestD)
+				{
+					bestD = md;
+					base = m.GetControlledEntity().GetOrigin();
+				}
+			}
+		}
+		float playerM = DCO_Ctx.TuneFor(group, "strag.tp_player_m", 150.0);
+		if (NearestPlayerDist(myPos) < playerM || NearestPlayerDist(base) < playerM)
+		{
+			UnstuckSkip(group, c, e, dist, now_ms, "player_near");
+			return false;
+		}
+		AIWorld aiWorld = GetGame().GetAIWorld();
+		NavmeshWorldComponent nav;
+		if (aiWorld)
+			nav = aiWorld.GetNavmeshWorldComponent("Soldiers");
+		vector p;
+		if (!nav || !nav.IsTileLoaded(base) || !nav.GetReachablePoint(base, radius, p))
+		{
+			UnstuckSkip(group, c, e, dist, now_ms, "no_point");
+			return false;
+		}
+		vector mat[4];
+		c.GetWorldTransform(mat);
+		mat[3] = p;
+		c.Teleport(mat);
+		e.m_iUnstuck++;
+		e.m_fUnstuckAt_ms = now_ms;
+		e.m_bUnstuckSkipLogged = false;
+		e.m_vAnchor = p;
+		e.m_fStillSince_ms = now_ms;
+		e.m_bStuck = false;
+		e.m_bStuckLogged = false;
+		e.m_iRetries = 0;
+		e.m_fBestDist = vector.Distance(p, leaderPos);
+		e.m_fBestTime_ms = now_ms;
+		e.m_fNextPull_ms = now_ms;
+		DCO_Perf.Count("straggler:" + step);
+		ActionLog(group, c, dist, step, now_ms - e.m_fFarSince_ms, DCO_ELogLevel.INFO, string.Format(" moved_m=%1 to=%2 new_dist=%3", Math.Round(vector.Distance(myPos, p)), DCO_Util.XZ(p), Math.Round(e.m_fBestDist)));
+		FailStale(util);
+		PushRegroup(util, e, leaderPos, leader, cohesion);
+		return true;
+	}
+
 	protected void TrySplit(AIGroup group, AIAgent agent, ChimeraCharacter c, SCR_AIUtilityComponent util, DCO_StragglerEntry e, float dist, float now_ms, bool grpContact, bool grpBusy)
 	{
 		float still_ms = now_ms - e.m_fStillSince_ms;
@@ -312,7 +431,10 @@ class DCO_StragglerWatch
 			return;
 		}
 		m_mEntries.Remove(agent);
-		ActionLog(group, c, dist, "split", now_ms - e.m_fFarSince_ms, DCO_ELogLevel.INFO, extra);
+		DCO_GroupUtilityComponent ngu = DCO_GroupUtilityComponent.Cast(ng.FindComponent(DCO_GroupUtilityComponent));
+		if (ngu)
+			ngu.DCO_SetImmobile(c.GetOrigin());
+		ActionLog(group, c, dist, "split", now_ms - e.m_fFarSince_ms, DCO_ELogLevel.INFO, extra + " immobile=1");
 	}
 
 	protected bool CanWatch(AIGroup group)

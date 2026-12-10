@@ -12,14 +12,36 @@ class DCO_PlayerAwareness
 
 		DCO_GlobalAIComponent cfg = DCO_GlobalAIComponent.GetInstance();
 		AICommander_ManagerComponent mgr = AICommander_ManagerComponent.GetInstance();
-		if (!cfg || !mgr || cfg.GetOverlayMode() <= 0)
+		if (!cfg || !mgr)
+			return;
+		int objMode = Math.Round(cfg.DCO_TuneF("map.obj_mode", 0));
+		bool on = cfg.GetOverlayMode() > 0 || objMode >= 2;
+		if (!on && !s_bSent)
 			return;
 
 		array<int> players = {};
 		GetGame().GetPlayerManager().GetPlayers(players);
+		array<float> none = {};
 		foreach (int pid : players)
-			SendSnapshot(pid, mgr, cfg);
+		{
+			if (on)
+			{
+				SendSnapshot(pid, mgr, cfg);
+				continue;
+			}
+			SCR_PlayerControllerGroupComponent clearPcg = SCR_PlayerControllerGroupComponent.GetPlayerControllerComponent(pid);
+			if (clearPcg)
+				clearPcg.DCO_SendOverlay(none, none, "");
+		}
+		if (on != s_bSent)
+		{
+			s_bSent = on;
+			DCO_Perf.Count("map_overlay:state_" + DCO_Util.B01(on).ToString());
+			DCO_Log.Write(DCO_ELogChannel.PLAYER, DCO_ELogLevel.INFO, "-", string.Format("map_overlay_state on=%1 overlay=%2 obj_mode=%3 players=%4", DCO_Util.B01(on), cfg.GetOverlayMode(), objMode, players.Count()));
+		}
 	}
+
+	protected static bool s_bSent;
 
 	protected static void SendSnapshot(int pid, AICommander_ManagerComponent mgr, DCO_GlobalAIComponent cfg)
 	{
@@ -35,7 +57,11 @@ class DCO_PlayerAwareness
 
 		vector ppos = player.GetOrigin();
 		float radiusSq = cfg.GetOverlayRadius() * cfg.GetOverlayRadius();
-		bool all = cfg.GetOverlayMode() >= 2;
+		int overlay = cfg.GetOverlayMode();
+		bool all = overlay >= 2;
+		int objMode = Math.Round(cfg.DCO_TuneF("map.obj_mode", 0));
+		bool objShow = objMode >= 2 || (objMode == 0 && overlay > 0);
+		bool objAll = objMode == 3 || (objMode == 0 && all);
 
 		array<float> groups = {};
 		array<float> objectives = {};
@@ -54,7 +80,7 @@ class DCO_PlayerAwareness
 
 		foreach (AICommander_BaseComponent cmd : mgr.m_aCommander)
 		{
-			if (!cmd || cmd.GetCommanderFactionKey() != fk)
+			if (!cmd || cmd.GetCommanderFactionKey() != fk || overlay <= 0)
 				continue;
 
 			foreach (DCO_GroupUtilityComponent grp : cmd.GetOwnedGroups())
@@ -109,10 +135,10 @@ class DCO_PlayerAwareness
 
 		foreach (CMD_AICommanderObjectiveComponent o : mgr.m_aObjective)
 		{
-			if (!o || !o.GetOwner())
+			if (!o || !o.GetOwner() || !objShow)
 				continue;
 			vector op = o.GetOwner().GetOrigin();
-			if (!all && vector.DistanceSqXZ(op, ppos) > radiusSq * 4 && !relevantObjs.Contains(o))
+			if (!objAll && vector.DistanceSqXZ(op, ppos) > radiusSq * 4 && !relevantObjs.Contains(o))
 				continue;
 
 			int rel = 0;

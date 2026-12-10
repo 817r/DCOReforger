@@ -436,7 +436,10 @@ class DCO_GlobalAIComponent: ScriptComponent
 	{
 		DCO_Perf.Tick(timeSlice);
 		if (Replication.IsServer() && m_sInstance == this)
+		{
 			DCO_PerfHub.Tick(timeSlice);
+			DCO_Disguise.Tick();
+		}
 	}
 
 	override void OnDelete(IEntity owner)

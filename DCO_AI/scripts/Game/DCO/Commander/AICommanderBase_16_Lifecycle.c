@@ -6,6 +6,8 @@ modded class AICommander_BaseComponent
 		 m_fCaptureCheckTimer += timeSlice;
 
 		UpdateCommanderDebug(timeSlice);
+		bool hold = m_bDCOPaused || (Replication.IsServer() && DCO_PlayerComms.EmptyServerMode() == 2);
+		bool cmdDead = DCO_CmdDead();
 
 		if (Replication.IsServer())
 		{
@@ -13,27 +15,32 @@ modded class AICommander_BaseComponent
 			m_Logistics.Update(this, timeSlice);
 			DCO_Perf.End("cmd_logistics", pt);
 			pt = DCO_Perf.Begin();
-			m_Ops.Tick(this, timeSlice);
+			if (!cmdDead)
+				m_Ops.Tick(this, timeSlice);
 			DCO_Perf.End("cmd_ops", pt);
 			pt = DCO_Perf.Begin();
-			m_Defense.Tick(this, timeSlice);
+			if (!cmdDead)
+				m_Defense.Tick(this, timeSlice);
 			DCO_Perf.End("cmd_defense", pt);
 			pt = DCO_Perf.Begin();
-			m_Tactics.Tick(this, timeSlice);
+			if (!cmdDead)
+				m_Tactics.Tick(this, timeSlice);
 			DCO_Perf.End("cmd_tactics", pt);
 			pt = DCO_Perf.Begin();
-			m_DefTactics.Tick(this, timeSlice);
+			if (!cmdDead)
+				m_DefTactics.Tick(this, timeSlice);
 			DCO_Perf.End("cmd_def_tactics", pt);
 			pt = DCO_Perf.Begin();
-			m_DoctrineRt.Tick(this, timeSlice);
+			if (!cmdDead)
+				m_DoctrineRt.Tick(this, timeSlice);
 			DCO_Perf.End("cmd_doctrine", pt);
 			pt = DCO_Perf.Begin();
-			if (!m_bDCOPaused)
+			if (!hold && (!cmdDead || m_bDCOPhysCmdAuto))
 				DCO_Reinf().Tick(this);
 			DCO_Perf.End("cmd_reinf", pt);
 		}
 
-		if (!m_bDCOPaused && m_fThinkTimer >= m_fThinkInterval)
+		if (!hold && !cmdDead && m_fThinkTimer >= m_fThinkInterval)
 		{
 			m_fThinkTimer = 0.0;
 			m_bDCOWakeArmed = true;
@@ -49,6 +56,9 @@ modded class AICommander_BaseComponent
 		    ThinkCaptureProgress(DCO_Util.NowS());
 
 		    m_Frontline.UpdateReconTracks(this, DCO_Util.NowS());
+
+		    if (Replication.IsServer())
+		        DCO_PhysCmdTick(DCO_Util.NowS());
 
 		    if (m_bPlayerTasking && Replication.IsServer())
 		        m_PlayerTasking.CheckCompletion(this);

@@ -374,7 +374,18 @@ modded class AICommander_BaseComponent
 
 		grp.SetGroupObjective(obj);
 
-		grp.MoveTo(sec.m_Waypoint, worldTime);
+		SCR_AIWaypoint secWp = sec.m_Waypoint;
+		if (DCO_GarrisonWaypoint.Cast(secWp) && !DCO_GroupJobs.Allows(grp, DCO_EGroupJob.GARRISON | DCO_EGroupJob.RESERVE))
+		{
+			SCR_AIWaypoint defWp = SpawnDefendWP(sec.m_vPosition);
+			if (defWp)
+			{
+				secWp = defWp;
+				DCO_Perf.Count("def:sector_no_garrison");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("def_sector_no_garrison cmd=%1 obj=%2 grp=%3 allowed=%4 -- Defend allowed, Garrison not: defend waypoint instead of a building", m_sCommanderUID, obj.GetLogName(), DCO_Log.IdGroup(SCR_AIGroup.Cast(grp.GetOwner())), grp.GetAllowedJobs()));
+			}
+		}
+		grp.MoveTo(secWp, worldTime);
 		sec.m_Group = grp;
 		int secCount = obj.GetSectorCount(m_sFactionKey);
 		string secRange = "-";
@@ -567,7 +578,7 @@ modded class AICommander_BaseComponent
 			DCO_SectorMath.SamplePosition(objPos, radius, target.m_iSectorIndex, sectorCount, sectorOffset, minSep, taken, pos);
 
 			SCR_AIWaypoint wp;
-			if (DCO_FightPos.On() && DCO_Ctx.TuneForCmd(this, "def.sector_garrison", 1.0) > 0)
+			if (DCO_FightPos.On() && DCO_Ctx.TuneForCmd(this, "def.sector_garrison", 1.0) > 0 && DCO_GroupJobs.Allows(grp, DCO_EGroupJob.GARRISON | DCO_EGroupJob.RESERVE))
 			{
 				vector outDir = pos - objPos;
 				wp = SpawnGarrisonWP(pos, Math.Atan2(outDir[2], outDir[0]), Math.Max(completionRadius, 30.0));
@@ -770,6 +781,11 @@ modded class AICommander_BaseComponent
 				continue;
 			if (DCO_DefShortfall.Defenders(this, go) <= DCO_DefShortfall.Floor(go, gEnemy, false))
 				continue;
+			if (DCO_DefShortfall.Defenders(this, go) - have < 2)
+			{
+				DCO_Perf.Count("def:reinf_shift_skip_no_gain");
+				continue;
+			}
 			float travel = vector.DistanceXZ(g.GetOwner().GetOrigin(), objPos) / 2.0;
 			if (travel < donorTravel)
 			{

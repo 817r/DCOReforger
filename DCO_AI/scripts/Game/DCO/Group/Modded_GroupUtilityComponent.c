@@ -366,6 +366,41 @@ modded class SCR_AIGroupUtilityComponent
 		DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, DCO_Log.IdGroup(m_Owner), string.Format("activity_churn grp=%1 restarts=%2 window_s=%3 from=%4 to=%5 same=%6 new_member=%7 agents=%8", DCO_Log.IdGroup(m_Owner), m_iDCOChurnN, Math.Round((now - m_fDCOChurnWin_ms) / 1000.0), from, to, m_iDCOChurnSame, m_iDCOChurnNew, m_Owner.GetAgentsCount()));
 	}
 
+	protected ref map<IEntity, float> m_mDCONoAmmoNext;
+	protected float m_fDCONoAmmoLog_ms;
+
+	bool DCO_NoAmmoSkip(IEntity who, typename well)
+	{
+		string why;
+		array<ref AIActionBase> acts = {};
+		FindActionsOfType(SCR_AIResupplyActivity, acts);
+		foreach (AIActionBase a : acts)
+		{
+			SCR_AIResupplyActivity r = SCR_AIResupplyActivity.Cast(a);
+			if (r && r.m_EntityToResupply.m_Value == who)
+				why = "dup";
+		}
+		float now = GetGame().GetWorld().GetWorldTime();
+		if (!m_mDCONoAmmoNext)
+			m_mDCONoAmmoNext = new map<IEntity, float>();
+		float next;
+		if (why.IsEmpty() && m_mDCONoAmmoNext.Find(who, next) && now < next)
+			why = "cooldown";
+		if (why.IsEmpty())
+		{
+			if (m_mDCONoAmmoNext.Count() > 16)
+				m_mDCONoAmmoNext.Clear();
+			m_mDCONoAmmoNext.Set(who, now + 30000.0);
+			return false;
+		}
+		DCO_Perf.Count("grp:noammo_skip_" + why);
+		if (now < m_fDCONoAmmoLog_ms)
+			return true;
+		m_fDCONoAmmoLog_ms = now + 10000.0;
+		DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, DCO_Log.IdGroup(m_Owner), string.Format("resupply_skip grp=%1 unit=%2 well=%3 why=%4", DCO_Log.IdGroup(m_Owner), DCO_Log.IdUnit(who), well.ToString(), why));
+		return true;
+	}
+
 	override SCR_AIActionBase EvaluateActivity(out bool restartActivity)
 	{
 		bool dcoNewMember = m_bNewGroupMemberAdded;
@@ -441,8 +476,13 @@ modded class SCR_AIGroupUtilityComponent
 		if (now_ms >= m_fDCOStatsTick_ms && Replication.IsServer())
 		{
 			m_fDCOStatsTick_ms = now_ms + 2000.0;
-			m_Owner.DCO_UpdateStats();
-			DCO_PublishTaskInfo();
+			if (DCO_PlayerComms.GmEditorOpen())
+			{
+				m_Owner.DCO_UpdateStats();
+				DCO_PublishTaskInfo();
+			}
+			else
+				DCO_Perf.Count("stats:skip_no_gm");
 			DCO_CheckWaypointIdle(now_ms);
 		}
 		if (now_ms >= m_fDCOAwareTick_ms && Replication.IsServer())
@@ -711,7 +751,9 @@ modded class SCR_AIGroupUtilityComponent
 	{
 		if (now_ms - m_fDCOHearLogAt_ms < 30000.0)
 			return;
-		if (m_fDCOHearLogAt_ms > 0)
+		if (m_fDCOHearLogAt_ms > 0 && m_iDCOHearHeard <= 0 && m_iDCOHearSkipKnown <= 0 && !contact && m_fDCOHearGapMin >= 100.0)
+			DCO_Perf.Count("hear:scan_quiet");
+		else if (m_fDCOHearLogAt_ms > 0)
 		{
 			string gap = "none";
 			if (m_fDCOHearGapMin < 99999.0)
@@ -3503,6 +3545,17 @@ modded class SCR_AIGroupUtilityComponent
 		if (utilDco)
 			utilDco.perc = m_Perception;
 		DCO_ContactSharing.Register(this);
+	}
+}
+[BaseContainerProps()]
+modded class SCR_AIInfoReaction_NoAmmo
+{
+	override void PerformReaction(notnull SCR_AIGroupUtilityComponent utility, SCR_AIMessageBase message)
+	{
+		SCR_AIMessage_NoAmmo msg = SCR_AIMessage_NoAmmo.Cast(message);
+		if (msg && msg.m_entityToSupply && utility.DCO_NoAmmoSkip(msg.m_entityToSupply, msg.m_MagazineWell))
+			return;
+		super.PerformReaction(utility, message);
 	}
 }
 modded class SCR_AIGroupFireteamManager

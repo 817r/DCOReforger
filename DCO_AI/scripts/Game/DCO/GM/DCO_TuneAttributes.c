@@ -1241,6 +1241,14 @@ class DCO_T_CMD_EnablePreemptionAttribute : DCO_CmdTuneBoolAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_CMD_PhaseReverseAttribute : DCO_CmdTuneBoolAttribute
+{
+	override protected string Key() { return "cmd.PhaseReverse"; }
+	override protected bool Get(AICommander_BaseComponent c) { return c.DCO_GT_PhaseReverse(); }
+	override protected void Set(AICommander_BaseComponent c, bool v) { c.DCO_ST_PhaseReverse(v); }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_T_CMD_PreemptionMarginAttribute : DCO_CmdTuneFloatAttribute
 {
 	override protected string Key() { return "cmd.PreemptionMargin"; }
@@ -3069,6 +3077,22 @@ class DCO_T_CMD_PausedAttribute : DCO_CmdTuneBoolAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_CMD_PhysCmdAttribute : DCO_CmdTuneBoolAttribute
+{
+	override protected string Key() { return "cmd.PhysicalCommander"; }
+	override protected bool Get(AICommander_BaseComponent c) { return c.DCO_GT_PhysCmd(); }
+	override protected void Set(AICommander_BaseComponent c, bool v) { c.DCO_ST_PhysCmd(v, c.DCO_GT_PhysCmdAuto()); }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_CMD_PhysCmdAutoAttribute : DCO_CmdTuneBoolAttribute
+{
+	override protected string Key() { return "cmd.PhysicalCommanderAuto"; }
+	override protected bool Get(AICommander_BaseComponent c) { return c.DCO_GT_PhysCmdAuto(); }
+	override protected void Set(AICommander_BaseComponent c, bool v) { c.DCO_ST_PhysCmd(c.DCO_GT_PhysCmd(), v); }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_T_CMD_PlayersAcceptAttribute : DCO_CmdTuneBoolAttribute
 {
 	override protected string Key() { return "cmd.PlayersAcceptAtStart"; }
@@ -3229,6 +3253,27 @@ class DCO_T_LOGI_SupplyModeAttribute : DCO_TuneFloatAttribute
 {
 	override protected string Key() { return "logi.supply_mode"; }
 	override protected float Def() { return 1.0; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_LOGI_BaseStockAttribute : DCO_TuneFloatAttribute
+{
+	override protected string Key() { return "logi.base_stock"; }
+	override protected float Def() { return 600.0; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_LOGI_HubRefillAttribute : DCO_TuneFloatAttribute
+{
+	override protected string Key() { return "logi.hub_refill_s"; }
+	override protected float Def() { return 0.0; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_LOGI_TruckMaxAttribute : DCO_TuneFloatAttribute
+{
+	override protected string Key() { return "reinf.truck_max"; }
+	override protected float Def() { return 3.0; }
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

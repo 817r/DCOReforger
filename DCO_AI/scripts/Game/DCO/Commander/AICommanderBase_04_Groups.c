@@ -13,6 +13,9 @@ modded class AICommander_BaseComponent
 		return m_iLogiPrioResupply;
 	}
 
+	IEntity m_DCOBase;
+	bool m_bDCOBaseDone;
+
 	vector GetHubFor(vector pos, out string source)
 	{
 		AICommander_ManagerComponent mgr = AICommander_ManagerComponent.GetInstance();
@@ -40,6 +43,11 @@ modded class AICommander_BaseComponent
 		{
 			source = "GM";
 			return hub;
+		}
+		if (m_DCOBase)
+		{
+			source = "base";
+			return m_DCOBase.GetOrigin();
 		}
 
 		if (mgr)
@@ -271,14 +279,111 @@ modded class AICommander_BaseComponent
 		return reserve;
 	}
 
+	int DCO_DefenderMen()
+	{
+		if (DCO_Ctx.TuneForCmd(this, "tac.reserve_counts_defenders", 1.0) <= 0)
+			return 0;
+		int men;
+		foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
+		{
+			if (!g || g.IsPlayerGroup() || g.IsMortar() || g.IsDedicatedTransport())
+				continue;
+			DCO_EGroupTask t = g.GetTask();
+			if (t == DCO_EGroupTask.DEFEND || t == DCO_EGroupTask.GARRISON)
+				men += g.GetUnitCount();
+		}
+		return men;
+	}
+
 	float GetReserveFloor()
 	{
 		if (m_bAllIn)
 			return 0;
-		float floor = 1.0 * m_iManpowerTotalCache * m_fReservePercent / 100.0;
-		if (GetDoctrine() && m_DoctrineRt.GetPlanner().ReserveRequired(this))
-			floor = Math.Max(floor, m_iManpowerTotalCache * GetDoctrine().m_fReserve);
+		float floor;
+		foreach (DCO_GroupUtilityComponent g : m_aDCOReserve)
+		{
+			if (g)
+				floor += g.GetUnitCount();
+		}
 		return floor;
+	}
+
+	protected bool DCO_ReserveCandidate(DCO_GroupUtilityComponent g, float minMen)
+	{
+		if (!g || !g.GetOwner() || g.m_bDCOReserve || g.m_bDCOCommandGroup || g.IsPlayerGroup() || g.IsMortar() || g.IsDedicatedTransport())
+			return false;
+		return g.GetUnitCount() >= minMen;
+	}
+
+	void DCO_ReserveTick(float now)
+	{
+		if (!m_bDCOReserveMigrated)
+		{
+			m_bDCOReserveMigrated = true;
+			if (m_fReservePercent != 20 && m_iReserveSquads == 2)
+			{
+				m_iReserveSquads = Math.Clamp(Math.Round(m_fReservePercent / 10.0), 0, 10);
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_policy_migrated cmd=%1 percent=%2 squads=%3", m_sCommanderUID, m_fReservePercent, m_iReserveSquads));
+			}
+		}
+		int want = m_iReserveSquads;
+		if (m_bAllIn)
+			want = 0;
+		want = Math.Max(want - m_aDCOEscort.Count(), 0);
+		float minMen = DCO_Ctx.TuneForCmd(this, "tac.min_attack_men", 3.0);
+		for (int i = m_aDCOReserve.Count() - 1; i >= 0; i--)
+		{
+			DCO_GroupUtilityComponent r = m_aDCOReserve[i];
+			bool gone = !r || !r.GetOwner() || r.GetUnitCount() <= 0 || !m_aOwnedGroup.Contains(r);
+			if (!gone && m_aDCOReserve.Count() <= want)
+				continue;
+			string dropWhy = "over_policy";
+			if (gone)
+				dropWhy = "gone";
+			string dropName = "-";
+			if (r)
+			{
+				r.m_bDCOReserve = false;
+				if (r.GetOwner())
+					dropName = DCO_Log.IdGroup(AIGroup.Cast(r.GetOwner()));
+			}
+			m_aDCOReserve.Remove(i);
+			DCO_Perf.Count("reserve:drop_" + dropWhy);
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd_reserve_drop cmd=%1 grp=%2 why=%3 reserve=%4/%5", m_sCommanderUID, dropName, dropWhy, m_aDCOReserve.Count(), want));
+		}
+		vector home = GetOwner().GetOrigin();
+		while (m_aDCOReserve.Count() < want)
+		{
+			DCO_GroupUtilityComponent best;
+			float bestD = float.MAX;
+			foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
+			{
+				if (!DCO_ReserveCandidate(g, minMen) || !DCO_GroupJobs.Allows(g, DCO_EGroupJob.RESERVE))
+					continue;
+				DCO_EGroupTask t = g.GetTask();
+				if (t == DCO_EGroupTask.ATTACK || t == DCO_EGroupTask.FLANK || t == DCO_EGroupTask.SUPPORT_BY_FIRE)
+					continue;
+				float d = vector.DistanceXZ(g.GetOwner().GetOrigin(), home);
+				if (d < bestD)
+				{
+					bestD = d;
+					best = g;
+				}
+			}
+			if (!best)
+				break;
+			best.m_bDCOReserve = true;
+			m_aDCOReserve.Insert(best);
+			DCO_Perf.Count("reserve:add");
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd_reserve_add cmd=%1 grp=%2 units=%3 task=%4 dist_home=%5 reserve=%6/%7", m_sCommanderUID, DCO_Log.IdGroup(AIGroup.Cast(best.GetOwner())), best.GetUnitCount(), typename.EnumToString(DCO_EGroupTask, best.GetTask()), Math.Round(bestD), m_aDCOReserve.Count(), want));
+		}
+		int others;
+		foreach (DCO_GroupUtilityComponent og : m_aOwnedGroup)
+		{
+			if (DCO_ReserveCandidate(og, minMen))
+				others++;
+		}
+		m_bDCOReserveOnly = others == 0 && !m_aDCOReserve.IsEmpty();
 	}
 
 	bool DCO_PlanGuard(DCO_GroupUtilityComponent g, string path, CMD_AICommanderObjectiveComponent forObj = null)
@@ -316,21 +421,55 @@ modded class AICommander_BaseComponent
 		return true;
 	}
 
-	protected bool DCO_ReserveWaived(DCO_GroupUtilityComponent grp, float reserveAfter)
+	bool DCO_ReserveBlocksAttack(DCO_GroupUtilityComponent g, string path)
 	{
-		if (m_eCommanderMode == CMD_ECommanderMode.DEFENSIVE || DCO_Ctx.TuneForCmd(this, "tac.reserve_waive", 1.0) <= 0)
+		if (!g || !g.m_bDCOReserve || m_bAllIn || m_bDCOReserveOnly)
 			return false;
+		DCO_Perf.Count("reserve:guard_" + path);
+		if (g.GetOwner() && DCO_GroupJobs.LogDue(DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())) + "|rsv_guard|" + path, 60.0))
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_guard cmd=%1 grp=%2 path=%3 task=%4 -- reserve squad kept out of an attack order", m_sCommanderUID, DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())), path, typename.EnumToString(DCO_EGroupTask, g.GetTask())));
+		return true;
+	}
+
+	void DCO_MarkLeftovers()
+	{
+		int n;
 		foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
 		{
 			if (!g)
 				continue;
 			DCO_EGroupTask t = g.GetTask();
-			if (t == DCO_EGroupTask.ATTACK || t == DCO_EGroupTask.FLANK || t == DCO_EGroupTask.SUPPORT_BY_FIRE)
-				return false;
+			bool left = !g.m_bDCOReserve && !g.GetGroupObjective() && (t == DCO_EGroupTask.NONE || t == DCO_EGroupTask.PATROL);
+			if (left && m_Tactics && DCO_TacticsCompat.OwnsGroup(m_Tactics, g))
+				left = false;
+			g.m_bDCODefOk = left;
+			if (left)
+				n++;
 		}
+		if (n > 0)
+			DCO_Perf.CountN("reserve:leftover", n);
+	}
+
+	bool DCO_CanDefend(DCO_GroupUtilityComponent g)
+	{
+		if (!g || m_bAllIn || m_eCommanderMode == CMD_ECommanderMode.DEFENSIVE || g.m_bDCOReserve || g.m_bDCODefOk)
+			return true;
+		DCO_EGroupTask t = g.GetTask();
+		if (t == DCO_EGroupTask.DEFEND || t == DCO_EGroupTask.GARRISON || t == DCO_EGroupTask.REINFORCE)
+			return true;
+		DCO_Perf.Count("def_pick:skip_attack_first");
+		if (g.GetOwner() && DCO_GroupJobs.LogDue(DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())) + "|atk_first", 120.0))
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("def_pick_skip cmd=%1 grp=%2 why=attack_first task=%3 -- not a reserve squad and not left over by the last attack pass", m_sCommanderUID, DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())), typename.EnumToString(DCO_EGroupTask, t)));
+		return false;
+	}
+
+	protected bool DCO_ReserveWaived(DCO_GroupUtilityComponent grp, float reserveAfter)
+	{
+		if (m_eCommanderMode == CMD_ECommanderMode.DEFENSIVE || DCO_Ctx.TuneForCmd(this, "tac.reserve_waive", 1.0) <= 0 || !m_bDCOReserveOnly)
+			return false;
 		DCO_Perf.Count("commit:reserve_floor_waived");
 		if (DCO_GroupJobs.LogDue(DCO_Log.IdGroup(SCR_AIGroup.Cast(grp.GetOwner())) + "|rsv_waive", 60.0))
-			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_floor_waived cmd=%1 grp=%2 units=%3 reserve_after=%4 floor=%5 reserve_pct=%6 why=no_attacker", m_sCommanderUID, grp.GetOwner().GetName(), grp.GetUnitCount(), Math.Round(reserveAfter), Math.Round(GetReserveFloor()), m_fReservePercent));
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_waived cmd=%1 grp=%2 units=%3 reserve_squads=%4 why=no_other_squad", m_sCommanderUID, DCO_Log.IdGroup(SCR_AIGroup.Cast(grp.GetOwner())), grp.GetUnitCount(), m_aDCOReserve.Count()));
 		return true;
 	}
 
@@ -347,16 +486,17 @@ modded class AICommander_BaseComponent
 		if (DCO_MedicTeamBlocked(grp, DCO_EGroupTask.ATTACK, "commit"))
 			return false;
 
-		if (m_bAllIn || m_fReservePercent <= 0)
+		if (m_bAllIn || m_iReserveSquads <= 0)
 			return grp != null;
 
 		if (!grp)
 			return false;
 
-		float reserveAfterCommit = GetReserveManpower() - grp.GetUnitCount();
-		if (reserveAfterCommit >= GetReserveFloor())
+		if (!attack || !grp.m_bDCOReserve)
 			return true;
-		return attack && DCO_ReserveWaived(grp, reserveAfterCommit);
+
+		DCO_Perf.Count("commit_skip:reserve_squad");
+		return DCO_ReserveWaived(grp, 0);
 	}
 
 	bool RegisterGroup(DCO_GroupUtilityComponent grp)
@@ -443,7 +583,7 @@ modded class AICommander_BaseComponent
 		return true;
 	}
 
-	void ReleaseGroup(DCO_GroupUtilityComponent grp)
+	void ReleaseGroup(DCO_GroupUtilityComponent grp, bool gone = false)
 	{
 		if (!Replication.IsServer() || !grp)
 			return;
@@ -494,7 +634,8 @@ modded class AICommander_BaseComponent
 		DCO_TransportTeamComponent selfTeam = DCO_TransportTeamComponent.Cast(grp.GetOwner().FindComponent(DCO_TransportTeamComponent));
 		if (selfTeam)
 		{
-			selfTeam.ReleaseFromCommander(worldTime);
+			if (!gone)
+				selfTeam.ReleaseFromCommander(worldTime);
 			m_aTransportTeams.RemoveItem(selfTeam);
 		}
 
@@ -508,9 +649,65 @@ modded class AICommander_BaseComponent
 				mission.AbortMission(worldTime);
 		}
 
+		if (gone)
+		{
+			string lostObj = "-";
+			if (obj)
+				lostObj = obj.GetLogName();
+			int lostMen = grp.DCO_GetPeakStrength();
+			if (obj && m_Ops && lostMen > 0 && grp.GetUnitCount() <= 0 && !obj.IsCapturedBy(m_sFactionKey) && task != DCO_EGroupTask.NONE && task != DCO_EGroupTask.DEFEND && task != DCO_EGroupTask.GARRISON)
+			{
+				DCO_ObjectiveIntel lossIntel = m_Ops.GetIntel(obj);
+				float estBefore = lossIntel.m_fDefenders;
+				if (lossIntel.m_fDefenders < lostMen)
+					lossIntel.m_fDefenders = lostMen;
+				lossIntel.m_fConfidence = Math.Max(lossIntel.m_fConfidence, 0.5);
+				lossIntel.m_bEverSeen = true;
+				lossIntel.m_fUpdated = worldTime;
+				DCO_Perf.Count("intel:loss");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("intel_loss cmd=%1 obj=%2 grp=%3 men=%4 est_before=%5 est=%6 conf=%7", m_sCommanderUID, lostObj, DCO_Log.IdGroup(AIGroup.Cast(grp.GetOwner())), lostMen, estBefore.ToString(-1, 1), lossIntel.m_fDefenders.ToString(-1, 1), lossIntel.m_fConfidence.ToString(-1, 2)));
+			}
+			DCO_Perf.Count("cmd:squad_lost");
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("squad_lost cmd=%1 grp=%2 task=%3 obj=%4 why=deleted owned_left=%5", m_sCommanderUID, DCO_Log.IdGroup(AIGroup.Cast(grp.GetOwner())),typename.EnumToString(DCO_EGroupTask, task), lostObj, m_aOwnedGroup.Count()));
+			return;
+		}
+
 		grp.ReleaseFromCommander();
 
 		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd=%1 ReleaseGroup: %2", m_sCommanderUID, grp.GetOwner().GetName()));
+	}
+
+	protected string m_sDCORosterSig;
+
+	void DCO_RosterTick()
+	{
+		int pruned;
+		int men;
+		string list;
+		for (int i = m_aOwnedGroup.Count() - 1; i >= 0; i--)
+		{
+			DCO_GroupUtilityComponent g = m_aOwnedGroup[i];
+			if (!g || !g.GetOwner())
+			{
+				m_aOwnedGroup.Remove(i);
+				pruned++;
+				continue;
+			}
+			int n = g.GetUnitCount();
+			men += n;
+			if (list.Length() < 700)
+				list = DCO_Log.IdGroup(AIGroup.Cast(g.GetOwner())) + "(" + n.ToString() + ") " + list;
+		}
+		if (pruned > 0)
+		{
+			DCO_Perf.Count("cmd:owned_pruned");
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.WARN, DCO_Log.IdCmd(this), string.Format("owned_pruned cmd=%1 removed=%2 left=%3 (empty entries: squads deleted without a squad_lost report)", m_sCommanderUID, pruned, m_aOwnedGroup.Count()));
+		}
+		if (list == m_sDCORosterSig)
+			return;
+		m_sDCORosterSig = list;
+		DCO_Perf.Count("cmd:roster");
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd_roster cmd=%1 squads=%2 men=%3 list=%4", m_sCommanderUID, m_aOwnedGroup.Count(), men, list));
 	}
 
 	bool AssignVehicle(IEntity veh)
@@ -769,7 +966,10 @@ modded class AICommander_BaseComponent
 		if (!cfg)
 			return 0;
 
-		int matched = cfg.GetCapabilities() & wanted;
+		int caps = cfg.GetCapabilities();
+		if (caps == 0)
+			caps = grp.DCO_ProfileCaps();
+		int matched = caps & wanted;
 		int count = 0;
 		while (matched)
 		{
@@ -796,6 +996,13 @@ modded class AICommander_BaseComponent
 		IEntity veh = grp.GetGroupVehicle();
 		if (veh && !DCO_VehicleCombat.HasTurret(veh))
 			return "unarmed_vehicle";
+		int heavy = grp.DCO_HeavyTeam();
+		if (heavy > 0 && !DCO_GroupJobs.Dedicated(grp, DCO_EGroupJob.RECON, 7))
+		{
+			if (heavy == 1)
+				return "mg_team";
+			return "at_team";
+		}
 		return "";
 	}
 
@@ -818,7 +1025,7 @@ modded class AICommander_BaseComponent
 		return "squad";
 	}
 
-	protected void DCO_ReconSkip(DCO_GroupUtilityComponent grp, string reason)
+	void DCO_ReconSkip(DCO_GroupUtilityComponent grp, string reason)
 	{
 		DCO_Perf.Count("recon_skip:" + reason);
 		float now = DCO_Util.NowS();
@@ -863,7 +1070,10 @@ modded class AICommander_BaseComponent
 		if (!team || m_aTransportTeams.Contains(team))
 			return;
 
-				team.SetRallyPoint(GetOwner().GetOrigin());
+		if (m_DCOBase)
+			team.SetRallyPoint(m_DCOBase.GetOrigin());
+		else
+			team.SetRallyPoint(GetOwner().GetOrigin());
 		team.SetCommander(this);
 		m_aTransportTeams.Insert(team);
 	}

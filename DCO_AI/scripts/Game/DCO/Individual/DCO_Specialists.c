@@ -72,6 +72,7 @@ class DCO_Roles
 		BaseWeaponManagerComponent wm = BaseWeaponManagerComponent.Cast(ent.FindComponent(BaseWeaponManagerComponent));
 		if (wm)
 		{
+			InventoryStorageManagerComponent inv = InventoryStorageManagerComponent.Cast(ent.FindComponent(InventoryStorageManagerComponent));
 			array<IEntity> weapons = {};
 			wm.GetWeaponsList(weapons);
 			foreach (IEntity w : weapons)
@@ -80,14 +81,26 @@ class DCO_Roles
 				if (!wc)
 					continue;
 				EWeaponType wt = wc.GetWeaponType();
+				bool ready = false;
+				if (wt == EWeaponType.WT_MACHINEGUN || wt == EWeaponType.WT_ROCKETLAUNCHER)
+				{
+					BaseMagazineComponent loaded = wc.GetCurrentMagazine();
+					ready = (loaded && loaded.GetAmmoCount() > 0) || (inv && inv.GetMagazineCountByWeapon(wc) > 0);
+				}
 				if (wt == EWeaponType.WT_MACHINEGUN)
 				{
 					mask = mask | 1;
+					if (ready)
+						mask = mask | 256;
 					if (IsLightMG(w, wc))
 						mask = mask | 64;
 				}
 				else if (wt == EWeaponType.WT_ROCKETLAUNCHER)
+				{
 					mask = mask | 2;
+					if (ready)
+						mask = mask | 128;
+				}
 				else if (wt == EWeaponType.WT_SNIPERRIFLE)
 					mask = mask | 4;
 				if (DCO_UGLUtility.HasUGL(wc))
@@ -1847,6 +1860,17 @@ class DCO_Specialist
 					DCO_Perf.Count("spec:at_target_group");
 					if (DCO_Log.On(DCO_ELogChannel.COMBAT, DCO_ELogLevel.DEBUG))
 						DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.DEBUG, DCO_Log.IdUnit(u.m_OwnerEntity), string.Format("spec_at_launcher_ok unit=%1 tgt=%2 why=group dist=%3", DCO_Log.IdUnit(u.m_OwnerEntity), DCO_Log.IdUnit(tc), Math.Round(gd)));
+					return true;
+				}
+			}
+			if (t.GetTimeSinceSeen() < 5.0 && u.m_CombatComponent && !tc.IsInVehicle())
+			{
+				float softD = t.GetDistance();
+				if (softD >= 50.0 && softD <= DCO_RpgUnseen.MaxM(u) && DCO_RpgUnseen.SoftRoll(u, u.m_CombatComponent, GetGame().GetWorld().GetWorldTime()))
+				{
+					DCO_Perf.Count("spec:at_target_soft_roll");
+					if (DCO_Log.On(DCO_ELogChannel.COMBAT, DCO_ELogLevel.DEBUG))
+						DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.DEBUG, DCO_Log.IdUnit(u.m_OwnerEntity), string.Format("spec_at_launcher_ok unit=%1 tgt=%2 why=soft_roll dist=%3", DCO_Log.IdUnit(u.m_OwnerEntity), DCO_Log.IdUnit(tc), Math.Round(softD)));
 					return true;
 				}
 			}

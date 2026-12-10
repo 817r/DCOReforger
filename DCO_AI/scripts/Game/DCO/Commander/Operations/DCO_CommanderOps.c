@@ -12,6 +12,14 @@ class DCO_ObjectiveIntel
 	string m_sLastHow;
 	float m_fSeed;
 	float m_fLastCount;
+	int m_iMG;
+	int m_iAT;
+	int m_iSniper;
+	int m_iVehicle;
+	int m_iArmorN;
+	float m_fCompAt = -1;
+	float m_fKillAt = -1;
+	float m_fSeedAt = -1;
 }
 
 class DCO_AttackAttempt
@@ -49,6 +57,7 @@ class DCO_Consolidation
 	DCO_GroupUtilityComponent m_Garrison;
 	bool m_bBlockLogged;
 	float m_fHold = 480;
+	float m_fDrafted;
 	int m_iStep;
 	vector m_vAxis;
 }
@@ -181,7 +190,24 @@ class DCO_CommanderOps
 				continue;
 
 			DCO_ObjectiveIntel intel = GetIntel(obj);
-			intel.m_fConfidence *= decay;
+			bool seedHold = intel.m_fSeedAt >= 0 && intel.m_fSeed > 0;
+			if (seedHold && (intel.m_fLastCount > 0 || now - intel.m_fSeedAt > 900.0))
+			{
+				string seedEnd = "timeout";
+				if (intel.m_fLastCount > 0)
+					seedEnd = "report";
+				DCO_Perf.Count("intel:seed_end_" + seedEnd);
+				Event(string.Format("intel_seed_end obj=%1 why=%2 held_s=%3 est=%4 conf=%5", obj.GetLogName(), seedEnd, Math.Round(now - intel.m_fSeedAt), intel.m_fDefenders.ToString(-1, 1), intel.m_fConfidence.ToString(-1, 2)));
+				intel.m_fSeedAt = -1;
+				seedHold = false;
+			}
+			if (seedHold)
+			{
+				intel.m_fUpdated = now;
+				DCO_Perf.Count("intel:seed_hold");
+			}
+			else
+				intel.m_fConfidence *= decay;
 			if (asleep && intel.m_bEverSeen)
 				intel.m_fUpdated = now;
 
@@ -191,10 +217,22 @@ class DCO_CommanderOps
 			float conf = 0;
 			int reporters = 0;
 			bool stackOn = DCO_Ctx.TuneForCmd(cmd, "intel.stack_reports", 1.0) > 0;
+			int compMG;
+			int compAT;
+			int compSniper;
+			int compVeh;
+			int compArmor;
+			bool compAny;
 			foreach (CMD_ThreatEntry t : tr.GetThreats())
 			{
 				if (!t || vector.DistanceXZ(t.m_vBelievedPos, p) > r)
 					continue;
+				compAny = true;
+				compMG += t.m_iMG;
+				compAT += t.m_iAT;
+				compSniper += t.m_iSniper;
+				compVeh += t.m_iVehicle;
+				compArmor += t.m_iArmor;
 				armor = armor || t.m_bArmorSeen;
 				float fresh = Math.Clamp(1 - (now - t.m_fLastUpdateTime) / 120.0, 0, 1);
 				float q = Math.Clamp(t.m_fReportQuality * fresh * NightIntelScale(), 0.0, 0.95);
@@ -216,8 +254,8 @@ class DCO_CommanderOps
 
 			int raw;
 			int shared;
-			float count = EstimateObj(cmd, mgr, obj, p, r, now, raw, shared);
-			int seen = PerceivedNear(p, r);
+			int seen;
+			float count = EstimateObj(cmd, mgr, obj, p, r, now, raw, shared, seen);
 			if (raw > 0 && now - intel.m_fLogAt >= 60.0 && (Math.AbsFloat(raw - count) >= 1 || shared > 0))
 			{
 				intel.m_fLogAt = now;
@@ -266,7 +304,7 @@ class DCO_CommanderOps
 				intel.m_fLastCount = count;
 				intel.m_bEverSeen = true;
 			}
-			else if (seen == 0 && intel.m_fDefenders > 0 && DCO_Ctx.TuneForCmd(cmd, "intel.est_blend", 1) > 0)
+			else if (seen == 0 && !seedHold && intel.m_fDefenders > 0 && DCO_Ctx.TuneForCmd(cmd, "intel.est_blend", 1) > 0)
 			{
 				if (intel.m_fDecayAt < 0)
 					intel.m_fDecayAt = now;
@@ -292,6 +330,36 @@ class DCO_CommanderOps
 					Event(string.Format("est_update obj=%1 old=%2 new=%3 count=0 perceived=0 conf=%4 how=decay half_life_s=600 floor=%5", obj.GetLogName(), oldD.ToString(-1, 1), newD.ToString(-1, 1), intel.m_fConfidence.ToString(-1, 2), floorD.ToString(-1, 1)));
 				}
 			}
+
+			if (compAny)
+			{
+				bool compChanged = compMG != intel.m_iMG || compAT != intel.m_iAT || compSniper != intel.m_iSniper || compVeh != intel.m_iVehicle || compArmor != intel.m_iArmorN;
+				intel.m_iMG = compMG;
+				intel.m_iAT = compAT;
+				intel.m_iSniper = compSniper;
+				intel.m_iVehicle = compVeh;
+				intel.m_iArmorN = compArmor;
+				intel.m_fCompAt = now;
+				if (compChanged)
+				{
+					DCO_Perf.Count("intel:comp");
+					Event(string.Format("intel_comp obj=%1 mg=%2 at=%3 sniper=%4 veh=%5 armor=%6", obj.GetLogName(), compMG, compAT, compSniper, compVeh, compArmor));
+				}
+			}
+
+			if (intel.m_fKillAt >= 0 && intel.m_fDefenders > 0 && OwnGroupInside(cmd, p, r))
+			{
+				int kills = DCO_CmdLearn.DeathsNear(p, r, fk, intel.m_fKillAt);
+				if (kills > 0)
+				{
+					float beforeKills = intel.m_fDefenders;
+					intel.m_fDefenders = Math.Max(intel.m_fDefenders - kills, 0);
+					intel.m_sLastHow = "kills";
+					DCO_Perf.Count("intel:est_kills");
+					Event(string.Format("est_update obj=%1 old=%2 new=%3 count=%4 perceived=%5 conf=%6 how=kills kills=%7", obj.GetLogName(), beforeKills.ToString(-1, 1), intel.m_fDefenders.ToString(-1, 1), count.ToString(-1, 1), seen, intel.m_fConfidence.ToString(-1, 2), kills));
+				}
+			}
+			intel.m_fKillAt = now;
 
 			float eyes = DCO_Ctx.TuneForCmd(cmd, "intel.own_eyes_conf", 0.7);
 			if (eyes > 0 && OwnGroupInside(cmd, p, obj.GetRadius()))
@@ -346,7 +414,7 @@ class DCO_CommanderOps
 			DCO_EGroupTask t = g.GetTask();
 			if (t == DCO_EGroupTask.DEFEND || t == DCO_EGroupTask.GARRISON)
 				continue;
-			if (!DCO_GroupJobs.Allows(g, DCO_EGroupJob.GARRISON) || cmd.DCO_PlanGuard(g, "ops_garrison_pull", obj))
+			if (!DCO_GroupJobs.Allows(g, DCO_EGroupJob.GARRISON) || cmd.DCO_PlanGuard(g, "ops_garrison_pull", obj) || !cmd.DCO_CanDefend(g))
 				continue;
 			float d = vector.DistanceXZ(g.GetOwner().GetOrigin(), objPos);
 			if (d < bestD)
@@ -461,10 +529,11 @@ class DCO_CommanderOps
 		return total;
 	}
 
-	float EstimateObj(AICommander_BaseComponent cmd, AICommander_ManagerComponent mgr, CMD_AICommanderObjectiveComponent obj, vector center, float radius, float now, out int raw, out int shared)
+	float EstimateObj(AICommander_BaseComponent cmd, AICommander_ManagerComponent mgr, CMD_AICommanderObjectiveComponent obj, vector center, float radius, float now, out int raw, out int shared, out int seenOwn)
 	{
 		raw = 0;
 		shared = 0;
+		seenOwn = 0;
 		CMD_ThreatResponseComponent tr = cmd.GetThreatResponseComponent();
 		if (!tr)
 			return 0;
@@ -515,6 +584,7 @@ class DCO_CommanderOps
 			if (!vOther)
 				perceived++;
 		}
+		seenOwn = perceived;
 		if (perceived > 0)
 			est = Math.Min(est, Math.Ceil(1.0 * perceived * 1.5));
 		return est;
@@ -553,9 +623,25 @@ class DCO_CommanderOps
 	{
 		DCO_ObjectiveIntel i = GetIntel(obj);
 		if (!i.m_bEverSeen)
+		{
+			if (DCO_Ctx.TuneG("doc.occupy_empty", 1.0) > 0 && EmptyNeutral(obj))
+				return 1.0;
 			return 8.0;
+		}
 		return i.m_fDefenders;
 	}
+
+	bool EmptyNeutral(CMD_AICommanderObjectiveComponent o)
+	{
+		if (!o || !o.GetOwner() || !o.GetOwnerFaction().IsEmpty())
+			return false;
+		DCO_ObjectiveIntel i = GetIntel(o);
+		if (i.m_bEverSeen && i.m_fDefenders >= 1)
+			return false;
+		return PerceivedNear(o.GetOwner().GetOrigin(), o.GetRadius() + 150.0) == 0;
+	}
+
+	protected ref map<CMD_AICommanderObjectiveComponent, bool> m_mNeutral = new map<CMD_AICommanderObjectiveComponent, bool>();
 
 	float GetTargetRatio(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent obj)
 	{
@@ -976,16 +1062,19 @@ class DCO_CommanderOps
 			bool was = false;
 			bool known = m_mOwned.Find(obj, was);
 			m_mOwned.Set(obj, isOwned);
+			bool wasNeutral = false;
+			m_mNeutral.Find(obj, wasNeutral);
+			m_mNeutral.Set(obj, obj.GetOwnerFaction().IsEmpty());
 			if (known && isOwned != was)
 				cmd.DCO_WakeThink("obj_owner");
 			if (known && isOwned && !was)
-				BeginConsolidation(cmd, obj, now);
+				BeginConsolidation(cmd, obj, now, wasNeutral);
 			else if (known && was && !isOwned && cmd.GetDefense())
 				cmd.GetDefense().OnObjectiveLost(cmd, obj, now);
 		}
 	}
 
-	protected void BeginConsolidation(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent obj, float now)
+	protected void BeginConsolidation(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent obj, float now, bool wasNeutral = false)
 	{
 		DCO_Consolidation c = new DCO_Consolidation();
 		c.m_Obj = obj;
@@ -1008,7 +1097,7 @@ class DCO_CommanderOps
 
 			c.m_aGroups.Insert(g);
 			c.m_fStrengthStart += g.GetUnitCount();
-			if (!g.IsArmor() && DCO_GroupJobs.Allows(g, DCO_EGroupJob.GARRISON) && (!garrison || g.GetUnitCount() > garrison.GetUnitCount()))
+			if (!g.IsArmor() && DCO_GroupJobs.Allows(g, DCO_EGroupJob.GARRISON) && cmd.DCO_CanDefend(g) && (!garrison || g.GetUnitCount() > garrison.GetUnitCount()))
 				garrison = g;
 		}
 
@@ -1018,6 +1107,13 @@ class DCO_CommanderOps
 			c.m_fHold = cdoc.Number(8);
 		if (cmd.DCO_AggProfile())
 			c.m_fHold = Math.Max(c.m_fHold / Math.Pow(cmd.DCO_AggrA(), 0.5), Math.Min(c.m_fHold, DCO_Ctx.TuneForCmd(cmd, "agg.consolidate_floor_s", 120.0)));
+		float emptyHold = DCO_Ctx.TuneForCmd(cmd, "ops.consolidate_empty_s", 60.0);
+		if (wasNeutral && emptyHold > 0 && emptyHold < c.m_fHold && PerceivedNear(objPos, obj.GetRadius() + 150.0) == 0)
+		{
+			DCO_Perf.Count("ops:consolidate_uncontested");
+			Event(string.Format("ops_consolidate_short obj=%1 hold_s=%2 was_s=%3 why=uncontested", obj.GetLogName(), Math.Round(emptyHold), Math.Round(c.m_fHold)));
+			c.m_fHold = emptyHold;
+		}
 		c.m_vAxis = ConsolidateAxis(cmd, obj);
 		int slot;
 		foreach (DCO_GroupUtilityComponent g2 : c.m_aGroups)
@@ -1203,6 +1299,27 @@ class DCO_CommanderOps
 		return false;
 	}
 
+	float ConsolidateAgeOf(DCO_GroupUtilityComponent g, float now)
+	{
+		foreach (DCO_Consolidation c : m_aConsolidations)
+		{
+			if (c.m_aGroups.Contains(g))
+				return now - c.m_fStart;
+		}
+		return -1;
+	}
+
+	void ConsolidateDrop(DCO_GroupUtilityComponent g)
+	{
+		foreach (DCO_Consolidation c : m_aConsolidations)
+		{
+			if (!c.m_aGroups.Contains(g))
+				continue;
+			c.m_aGroups.RemoveItem(g);
+			c.m_fDrafted += g.GetUnitCount();
+		}
+	}
+
 	protected void UpdateConsolidations(AICommander_BaseComponent cmd, float now)
 	{
 		for (int i = m_aConsolidations.Count() - 1; i >= 0; i--)
@@ -1257,7 +1374,9 @@ class DCO_CommanderOps
 			DCO_Perf.Count("ops:consolidate_release_" + release);
 			Event(string.Format("ops_consolidate_release obj=%1 hold_s=%2 release=%3 garrison=%4 released=%5", c.m_Obj.GetLogName(), Math.Round(age), release, gname, c.m_aGroups.Count()));
 
-			float ratio = strength / Math.Max(c.m_fStrengthStart, 1);
+			float ratio = 1;
+			if (c.m_fStrengthStart > 0)
+				ratio = (strength + c.m_fDrafted) / c.m_fStrengthStart;
 			CMD_AICommanderObjectiveComponent nextObj = NextOnAxis(cmd, c.m_Obj);
 			string decision;
 			string why = "ok";
@@ -1523,6 +1642,20 @@ class DCO_CommanderOps
 				continue;
 
 			bool exhausted = !HasOperationGroups(cmd, obj);
+			if (mem.m_Active.m_iGroups == 0)
+			{
+				if (exhausted)
+				{
+					DCO_Perf.Count("ops:attempt_void");
+					Event(string.Format("ops_attempt obj=%1 result=void why=no_groups bearing=%2", obj.GetLogName(), Math.Round(mem.m_Active.m_fBearing)));
+					mem.m_Active = null;
+					continue;
+				}
+				mem.m_Active.m_iGroups = Math.Max(1, obj.GetCurrentAssignedGroupCount(fk));
+				mem.m_Active.m_fStrength = cmd.GetAttackStrength(obj);
+				DCO_Perf.Count("ops:attempt_adopt");
+				Event(string.Format("ops_attempt obj=%1 result=adopt groups=%2 strength=%3", obj.GetLogName(), mem.m_Active.m_iGroups, Math.Round(mem.m_Active.m_fStrength)));
+			}
 			if (!exhausted && now - mem.m_Active.m_fStart < cmd.DCO_GT_AttemptTimeout())
 				continue;
 
@@ -2120,6 +2253,7 @@ class DCO_CommanderOps
 			m_aMerges.Remove(i);
 		}
 
+		float minMen = DCO_Ctx.TuneForCmd(cmd, "tac.min_attack_men", 3.0);
 		array<DCO_GroupUtilityComponent> weak = {};
 		foreach (DCO_GroupUtilityComponent g : cmd.GetOwnedGroups())
 		{
@@ -2130,7 +2264,7 @@ class DCO_CommanderOps
 			if (cmd.DCO_PlanGuard(g, "ops_merge"))
 				continue;
 			int units = g.GetUnitCount();
-			if (units > 0 && units * 2 < Math.Max(g.DCO_GetPeakStrength(), 2))
+			if (units > 0 && (units * 2 < Math.Max(g.DCO_GetPeakStrength(), 2) || units < minMen))
 				weak.Insert(g);
 		}
 
@@ -2162,9 +2296,39 @@ class DCO_CommanderOps
 				Event(string.Format("ops_merge_start from=%1 (%2) to=%3 (%4)", j.m_From.GetOwner().GetName(), j.m_From.GetUnitCount(), j.m_To.GetOwner().GetName(), j.m_To.GetUnitCount()));
 			}
 		}
+
+		foreach (DCO_GroupUtilityComponent rem : weak)
+		{
+			if (!rem || IsMerging(rem) || rem.GetUnitCount() >= minMen || rem.m_bDCOImmobile)
+				continue;
+			DCO_GroupUtilityComponent host;
+			float hostD = 300.0;
+			foreach (DCO_GroupUtilityComponent h : cmd.GetOwnedGroups())
+			{
+				if (!h || h == rem || !h.GetOwner() || h.IsPlayerGroup() || h.IsDedicatedTransport() || h.IsMortar() || h.IsArmor() || h.IsInTransport())
+					continue;
+				DCO_EGroupTask ht = h.GetTask();
+				if (ht != DCO_EGroupTask.NONE && ht != DCO_EGroupTask.PATROL && ht != DCO_EGroupTask.DEFEND)
+					continue;
+				if (h.HasState(DCO_EGroupState.IN_CONTACT) || IsMerging(h) || cmd.DCO_PlanGuard(h, "ops_merge"))
+					continue;
+				if (h.GetUnitCount() < minMen || h.GetUnitCount() + rem.GetUnitCount() > 12)
+					continue;
+				float hd = vector.DistanceXZ(h.GetOwner().GetOrigin(), rem.GetOwner().GetOrigin());
+				if (hd <= hostD)
+				{
+					hostD = hd;
+					host = h;
+				}
+			}
+			if (!host)
+				continue;
+			DCO_Perf.Count("ops:merge_remnant");
+			RequestMerge(cmd, rem, host, now, "remnant");
+		}
 	}
 
-	void RequestMerge(AICommander_BaseComponent cmd, DCO_GroupUtilityComponent from, DCO_GroupUtilityComponent to, float now)
+	void RequestMerge(AICommander_BaseComponent cmd, DCO_GroupUtilityComponent from, DCO_GroupUtilityComponent to, float now, string why = "op_return")
 	{
 		if (!from || !to || IsMerging(from))
 			return;
@@ -2175,7 +2339,7 @@ class DCO_CommanderOps
 		from.DCO_SetHold(now + 180.0);
 		MoveGroup(cmd, from, to.GetOwner().GetOrigin(), now);
 		m_aMerges.Insert(j);
-		Event(string.Format("ops_merge_start from=%1 (%2) to=%3 (%4) reason=op_return", from.GetOwner().GetName(), from.GetUnitCount(), to.GetOwner().GetName(), to.GetUnitCount()));
+		Event(string.Format("ops_merge_start from=%1 (%2) to=%3 (%4) reason=%5", DCO_Log.IdGroup(AIGroup.Cast(from.GetOwner())), from.GetUnitCount(), DCO_Log.IdGroup(AIGroup.Cast(to.GetOwner())), to.GetUnitCount(), why));
 	}
 
 	protected bool TryFeint(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent obj, float now)
@@ -2203,7 +2367,7 @@ class DCO_CommanderOps
 			if (!g)
 			{
 				g = cmd.FindBestIdleGroupForTask_Public(DCO_EGroupTask.FLANK, sp);
-				if (g && (g.IsPlayerGroup() || !cmd.CanCommitGroup(g)))
+				if (g && (g.IsPlayerGroup() || !cmd.CanCommitGroup(g, true) || !DCO_GroupJobs.Gate(cmd, g, DCO_EGroupJob.SBF, "feint")))
 					g = null;
 			}
 			if (g)

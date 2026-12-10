@@ -59,8 +59,34 @@ modded class SCR_AISuppressBehavior
 		vector c = vol.GetCenterPosition();
 		if (c == vector.Zero || DCO_SuppressGate.Allowed(m_Utility, c, "recheck"))
 			return false;
+		if (DCO_StandToClear(c, cc))
+			return false;
 		DCO_Perf.Count("supp_wall_abort:trace");
 		DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(m_Utility.m_OwnerEntity), string.Format("supp_wall_abort unit=%1 why=trace_blocked beh=%2 center=%3 dist=%4", DCO_Log.IdUnit(m_Utility.m_OwnerEntity), ClassName(), DCO_Log.Pos(c), Math.Round(vector.DistanceXZ(c, m_Utility.m_OwnerEntity.GetOrigin()))));
+		return true;
+	}
+
+	protected bool m_bDCOStandTried;
+
+	protected bool DCO_StandToClear(vector c, CharacterControllerComponent cc)
+	{
+		if (m_bDCOStandTried || !cc || cc.GetStance() != ECharacterStance.CROUCH)
+			return false;
+		if (DCO_Ctx.TuneForU(m_Utility, "supp.stand_clear", 1.0) <= 0)
+			return false;
+		m_bDCOStandTried = true;
+		if (!DCO_SuppressGate.Allowed(m_Utility, c, "recheck_stand", 0.4, 1.5))
+		{
+			DCO_Perf.Count("supp_stand:still_blocked");
+			return false;
+		}
+		if (!DCO_Stance.Set(cc, ECharacterStance.STAND, "supp_clear"))
+		{
+			DCO_Perf.Count("supp_stand:refused");
+			return false;
+		}
+		DCO_Perf.Count("supp_stand:ok");
+		DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(m_Utility.m_OwnerEntity), string.Format("supp_stand_clear unit=%1 beh=%2 center=%3 dist=%4", DCO_Log.IdUnit(m_Utility.m_OwnerEntity), ClassName(), DCO_Log.Pos(c), Math.Round(vector.DistanceXZ(c, m_Utility.m_OwnerEntity.GetOrigin()))));
 		return true;
 	}
 
@@ -90,6 +116,7 @@ modded class SCR_AISuppressBehavior
 	override void OnActionSelected()
 	{
 		super.OnActionSelected();
+		m_bDCOStandTried = false;
 		DCO_LogStart();
 	}
 

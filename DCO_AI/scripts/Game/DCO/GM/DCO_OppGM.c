@@ -181,10 +181,24 @@ class DCO_T_AMMO_SuppMinMagsAttribute : DCO_TuneFloatAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_AMMO_AimSaveAttribute : DCO_TuneBoolAttribute
+{
+	override protected string Key() { return "ammo.aim_save"; }
+	override protected bool Def() { return true; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_T_AT_MaxMAttribute : DCO_TuneFloatAttribute
 {
 	override protected string Key() { return "at.max_m"; }
 	override protected float Def() { return 350.0; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_AT_SoftUseAttribute : DCO_TuneFloatAttribute
+{
+	override protected string Key() { return "at.soft_use"; }
+	override protected float Def() { return 0.0; }
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
@@ -220,6 +234,12 @@ class DCO_T_PERF_GovAttribute : DCO_TuneBoolAttribute
 {
 	override protected string Key() { return "gov.on"; }
 	override protected bool Def() { return true; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_CMD_EmptyServerAttribute : DCO_TuneDropdownAttribute
+{
+	override protected string Key() { return "cmd.empty_server"; }
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

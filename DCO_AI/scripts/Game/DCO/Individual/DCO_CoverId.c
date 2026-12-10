@@ -13,6 +13,11 @@ modded class SCR_AIUtilityComponent
 	float m_fDCOCidCheck_ms;
 	float m_fDCOCovLogAt_ms;
 	vector m_vDCOCidPos;
+	float m_fDCOOpenChk_ms;
+	float m_fDCOOpenLog_ms;
+	float m_fDCOOpenSince_ms;
+	float m_fDCOOpenShot_ms;
+	bool m_bDCOOpen;
 }
 
 class DCO_CoverId
@@ -75,12 +80,68 @@ class DCO_CoverId
 				return d.Normalized();
 			}
 		}
+		vector gp;
+		if (GroupThreat(u, pos, gp))
+		{
+			vector g = gp - pos;
+			g[1] = 0;
+			if (g.LengthSq() > 0.25)
+			{
+				tsrc = "group";
+				return g.Normalized();
+			}
+		}
 		tsrc = "facing";
 		vector f = u.m_OwnerEntity.GetTransformAxis(2);
 		f[1] = 0;
 		if (f.LengthSq() < 0.01)
 			return vector.Forward;
 		return f.Normalized();
+	}
+
+	static bool GroupThreat(SCR_AIUtilityComponent u, vector pos, out vector tp)
+	{
+		AIAgent ag = u.GetAIAgent();
+		if (!ag || !ag.GetParentGroup())
+			return false;
+		SCR_AIGroupUtilityComponent gu = SCR_AIGroupUtilityComponent.Cast(ag.GetParentGroup().FindComponent(SCR_AIGroupUtilityComponent));
+		if (!gu || !gu.m_Perception)
+			return false;
+		float best = -1;
+		foreach (SCR_AIGroupTargetCluster c : gu.m_Perception.m_aTargetClusters)
+		{
+			if (!c || !c.m_State || c.m_State.m_iCountAlive <= 0 || c.m_State.GetTimeSinceLastNewInformation() > 60.0)
+				continue;
+			vector cp = c.m_State.GetCenterPosition();
+			float d = vector.DistanceXZ(pos, cp);
+			if (best < 0 || d < best)
+			{
+				best = d;
+				tp = cp;
+			}
+		}
+		return best >= 0;
+	}
+
+	static bool OpenInContact(SCR_AIUtilityComponent u, vector threatPos)
+	{
+		float now = GetGame().GetWorld().GetWorldTime();
+		if (now < u.m_fDCOOpenChk_ms)
+			return u.m_bDCOOpen;
+		u.m_fDCOOpenChk_ms = now + 2000.0;
+		u.m_bDCOOpen = false;
+		vector pos = u.m_OwnerEntity.GetOrigin();
+		vector gp;
+		if (!GroupThreat(u, pos, gp))
+			return false;
+		vector dir = threatPos - pos;
+		dir[1] = 0;
+		if (dir.LengthSq() < 0.25)
+			return false;
+		IEntity hit;
+		float h;
+		u.m_bDCOOpen = Prot(pos, dir.Normalized(), u.m_OwnerEntity, hit, h) == 0;
+		return u.m_bDCOOpen;
 	}
 
 	static bool Blocked(vector pos, vector dir, float h, IEntity me, out IEntity hit)
@@ -266,9 +327,18 @@ class DCO_CoverId
 		string key = string.Format("%1|%2|%3|%4|%5|%6", kind, ent, prot, arcL, arcR, mis);
 		if (key == u.m_sDCOCidKey || !DCO_Log.On(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO))
 			return;
+		float grpD = -1;
+		vector gtp;
+		if (GroupThreat(u, pos, gtp))
+			grpD = vector.DistanceXZ(pos, gtp);
+		if (grpD < 0 && supp <= 0)
+		{
+			DCO_Perf.Count("cid:log_skip_idle");
+			return;
+		}
 		u.m_sDCOCidKey = key;
 		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("cover_id unit=%1 kind=%2 ent=%3 hard=%4 protects=%5 arc=-%6..+%7 threat_deg=%8 threat_src=%9", DCO_Log.IdUnit(me), kind, ent, DCO_Util.B01(hard), ProtName(prot), arcL, arcR, deg, tsrc)
-			+ string.Format(" stance=%1 supp=%2 mismatch=%3 src=%4 pos=%5 exposed=%6", typename.EnumToString(ECharacterStance, stance), supp.ToString(-1, 2), mis, src, DCO_Util.XZ(pos), DCO_Util.B01(exposed)));
+			+ string.Format(" stance=%1 supp=%2 mismatch=%3 src=%4 pos=%5 exposed=%6 grp_contact=%7 grp_d=%8", typename.EnumToString(ECharacterStance, stance), supp.ToString(-1, 2), mis, src, DCO_Util.XZ(pos), DCO_Util.B01(exposed), DCO_Util.B01(grpD >= 0), Math.Round(grpD)));
 	}
 
 	static string Brief(SCR_AIUtilityComponent u, IEntity e)

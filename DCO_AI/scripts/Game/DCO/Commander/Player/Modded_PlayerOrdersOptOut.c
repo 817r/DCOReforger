@@ -4,6 +4,7 @@ modded class SCR_AIGroup
 	{
 		super.OnWaypointAdded(wp);
 		DCO_Dev.OnWaypoint(this, wp);
+		DCO_PerfHub.WpSeen(this, wp);
 	}
 
 	[RplProp()]

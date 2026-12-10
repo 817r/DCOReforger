@@ -248,7 +248,7 @@ class DCO_DoctrineSupport
 				if (!def)
 					break;
 				bool needAT = threat != null && (threat.m_iArmor > 0 || threat.m_iVehicle > 0);
-				DCO_GroupUtilityComponent helper = def.PickReserve(cmd, pos, needAT, true, g, 1500);
+				DCO_GroupUtilityComponent helper = def.PickReserve(cmd, pos, needAT, true, g, 1500, DCO_EGroupJob.SBF | DCO_EGroupJob.RESERVE);
 				if (!helper)
 					break;
 				vector away = vector.Forward;

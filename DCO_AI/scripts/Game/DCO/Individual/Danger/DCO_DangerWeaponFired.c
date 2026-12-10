@@ -340,6 +340,7 @@ modded class SCR_AIDangerReaction_WeaponFired
 		}
 		else
 		{
+			DCO_Disguise.Suspect(instigatorEntity, 0.5, "shot");
 			instigatorFaction = SCR_AIFactionHandling.GetEntityPerceivedFaction(instigatorEntity);
 			SCR_ChimeraAIAgent factAgent = SCR_ChimeraAIAgent.Cast(utility.GetOwner());
 			utility.m_DCOShotInstig = instigatorEntity;
@@ -1213,6 +1214,27 @@ modded class SCR_AIDangerReaction_WeaponFired
 		{
 			gate = 0;
 			DCO_DodgeNote("gate_" + gateWhy, true);
+		}
+		if (gate > 0 && threatScore < gate && DCO_CoverId.OpenInContact(utility, perceivedShotPos))
+		{
+			float nowO = GetGame().GetWorld().GetWorldTime();
+			if (nowO - utility.m_fDCOOpenShot_ms > 10000.0)
+				utility.m_fDCOOpenSince_ms = nowO;
+			utility.m_fDCOOpenShot_ms = nowO;
+			float needS = Math.Clamp((DCO_Stress.Aggr(utility) / 2.5 - 1.0) * 1.5, 0, 6.0);
+			float heldS = (nowO - utility.m_fDCOOpenSince_ms) * 0.001;
+			if (heldS >= needS)
+			{
+				gate = 0;
+				DCO_DodgeNote("gate_open_contact", true);
+				if (nowO >= utility.m_fDCOOpenLog_ms)
+				{
+					utility.m_fDCOOpenLog_ms = nowO + 20000.0;
+					DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(ownerEnt), string.Format("cover_open_contact unit=%1 shot_d=%2 threat=%3 gate=%4 held_s=%5 need_s=%6", DCO_Log.IdUnit(ownerEnt), Math.Round(distance), threatScore.ToString(-1, 2), m_fCoverThreatGate.ToString(-1, 2), heldS.ToString(-1, 1), needS.ToString(-1, 1)));
+				}
+			}
+			else
+				DCO_DodgeNote("open_contact_wait", false);
 		}
 		int shotCount;
 		if (threatScore >= gate)

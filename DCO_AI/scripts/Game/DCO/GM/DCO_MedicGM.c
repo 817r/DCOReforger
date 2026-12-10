@@ -55,6 +55,12 @@ class DCO_OverlayModeAttribute : DCO_GlobalFloatAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_MAP_ObjModeAttribute : DCO_TuneDropdownAttribute
+{
+	override protected string Key() { return "map.obj_mode"; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_OverlayRadiusAttribute : DCO_GlobalFloatAttribute
 {
 	override protected float Get(DCO_GlobalAIComponent cfg) { return cfg.GetOverlayRadius(); }

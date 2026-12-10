@@ -1140,7 +1140,7 @@ class DCO_CommanderDefense
 		{
 			if (!g || g.IsPlayerGroup() || g.IsDedicatedTransport() || g.IsMortar() || !g.IsAvailableReserve())
 				continue;
-			if (!g.CanCommanderOverrideRole() || !g.CanItHaveOrder() || !cmd.CanCommitGroup(g))
+			if (!g.CanCommanderOverrideRole() || !g.CanItHaveOrder() || !cmd.CanCommitGroup(g) || !cmd.DCO_CanDefend(g))
 				continue;
 			if (!DCO_GroupJobs.Gate(cmd, g, 19 | DCO_EGroupJob.RESERVE, "counterattack"))
 				continue;
@@ -1199,7 +1199,7 @@ class DCO_CommanderDefense
 		{
 			if (relentless)
 			{
-				cmd.TacticAssault(pg, obj, now);
+				cmd.TacticAssault(pg, obj, now, 19 | DCO_EGroupJob.RESERVE);
 				continue;
 			}
 			pg.CompleteAllWaypoints();
@@ -1388,7 +1388,7 @@ class DCO_CommanderDefense
 				VehSkipLog(g, pickNow);
 				continue;
 			}
-			if (!g.IsAvailableReserve() || g.HasState(DCO_EGroupState.IN_CONTACT) || !g.CanCommanderOverrideRole() || !g.CanItHaveOrder() || !cmd.CanCommitGroup(g))
+			if (!g.IsAvailableReserve() || g.HasState(DCO_EGroupState.IN_CONTACT) || !g.CanCommanderOverrideRole() || !g.CanItHaveOrder() || !cmd.CanCommitGroup(g) || !cmd.DCO_CanDefend(g))
 				continue;
 			if (!DCO_GroupJobs.Gate(cmd, g, jm, "reserve_pick"))
 				continue;

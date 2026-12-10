@@ -36,6 +36,7 @@ class DCO_LogiJob : Managed
 	float m_fPickupShift;
 	bool m_bMarked;
 	string m_sWait = "none";
+	string m_sTeams = "-";
 	IEntity m_MortarEnt;
 	ResourceName m_sMortarAmmo;
 	IEntity m_DepotEnt;
@@ -352,7 +353,7 @@ class DCO_Logistics
 			grp.SetTask(taskAfter);
 			j.m_aGroups.Insert(grp);
 			j.m_Team.AddPassenger(grp, now);
-			Log(j, "batch", string.Format("group=%1 total_groups=%2", grp.GetOwner().GetName(), j.m_aGroups.Count()));
+			Log(j, "batch", string.Format("group=%1 total_groups=%2", DCO_Log.IdGroup(AIGroup.Cast(grp.GetOwner())), j.m_aGroups.Count()));
 			return true;
 		}
 
@@ -406,32 +407,49 @@ class DCO_Logistics
 		DCO_TransportTeamComponent best;
 		outEta = float.MAX;
 		int seats = job.SeatsNeeded();
+		string why;
 		foreach (DCO_TransportTeamComponent t : cmd.GetTransportTeams())
 		{
-			if (!t || !t.IsAvailable() || !t.AllowsJob(job.m_eKind) || !DCO_GroupJobs.TeamOk(t))
+			if (!t)
 				continue;
 
-			IEntity veh = t.ResolveVehicle();
-			if (!veh)
-				continue;
-
-			if (job.m_eKind == DCO_ELogiJob.RESUPPLY && job.m_MortarEnt)
+			string r = string.Empty;
+			IEntity veh = null;
+			if (!t.IsAvailable())
+				r = "unavailable";
+			else if (!t.AllowsJob(job.m_eKind))
+				r = "role_off";
+			else if (!DCO_GroupJobs.TeamOk(t))
+				r = "job_gate";
+			else
 			{
-				if (!DCO_LogiSupply.HasArsenalFor(veh, job.m_sMortarAmmo))
-					continue;
+				veh = t.ResolveVehicle();
+				if (!veh)
+					r = "no_vehicle";
+				else if (job.m_eKind == DCO_ELogiJob.RESUPPLY && job.m_MortarEnt)
+				{
+					if (!DCO_LogiSupply.HasArsenalFor(veh, job.m_sMortarAmmo))
+						r = "no_mortar_ammo";
+				}
+				else if (job.m_eKind == DCO_ELogiJob.RESUPPLY)
+				{
+					if (!HasResupplyStation(veh))
+						r = "no_station";
+				}
+				else if (job.m_eKind == DCO_ELogiJob.SUPPLY_RUN)
+				{
+					if (!DCO_LogiSupply.TruckContainer(veh))
+						r = "no_container";
+				}
+				else if (DCO_TransportTeamComponent.CountFreeCargo(veh) <= 0 || (job.m_eKind == DCO_ELogiJob.MEDEVAC && seats <= 0))
+					r = "no_seats";
 			}
-			else if (job.m_eKind == DCO_ELogiJob.RESUPPLY)
+			if (!r.IsEmpty())
 			{
-				if (!HasResupplyStation(veh))
-					continue;
-			}
-			else if (job.m_eKind == DCO_ELogiJob.SUPPLY_RUN)
-			{
-				if (!DCO_LogiSupply.TruckContainer(veh))
-					continue;
-			}
-			else if (DCO_TransportTeamComponent.CountFreeCargo(veh) <= 0 || (job.m_eKind == DCO_ELogiJob.MEDEVAC && seats <= 0))
-			{
+				if (why.IsEmpty())
+					why = r;
+				else if (!why.Contains(r))
+					why = why + "+" + r;
 				continue;
 			}
 
@@ -445,6 +463,9 @@ class DCO_Logistics
 				best = t;
 			}
 		}
+		if (why.IsEmpty())
+			why = "no_teams";
+		job.m_sTeams = why;
 		return best;
 	}
 
@@ -672,7 +693,7 @@ class DCO_Logistics
 				else
 				{
 					DCO_Perf.Count("logi:timeout_" + j.m_sWait);
-					Log(j, "done", "result=0 why=queue_timeout wait=" + j.m_sWait);
+					Log(j, "done", "result=0 why=queue_timeout wait=" + j.m_sWait + " teams=" + j.m_sTeams);
 				}
 				m_aJobs.Remove(i);
 			}
@@ -711,7 +732,7 @@ class DCO_Logistics
 		DCO_LogiJob job = NewJob(parent.m_eKind, grp.GetOwner().GetOrigin(), parent.m_vDest, now);
 		job.m_bRolePriority = parent.m_bRolePriority;
 		job.m_aGroups.Insert(grp);
-		Log(job, "follow_up", string.Format("parent=%1 group=%2 units=%3", parent.m_iId, grp.GetOwner().GetName(), grp.GetUnitCount()));
+		Log(job, "follow_up", string.Format("parent=%1 group=%2 units=%3", parent.m_iId, DCO_Log.IdGroup(AIGroup.Cast(grp.GetOwner())), grp.GetUnitCount()));
 	}
 
 	void OnGroupReleased(DCO_GroupUtilityComponent grp)
@@ -775,7 +796,7 @@ class DCO_Logistics
 			{
 				DCO_LogiJob job = NewJob(DCO_ELogiJob.RESUPPLY, pos, pos, now);
 				job.m_aGroups.Insert(g);
-				Log(job, "queue", "group=" + grp.GetName());
+				Log(job, "queue", "group=" + DCO_Log.IdGroup(grp));
 			}
 		}
 		m_iNoTeamPeak = Math.Max(m_iNoTeamPeak, m_iScanUnmet);
@@ -820,7 +841,7 @@ class DCO_Logistics
 
 		DCO_LogiJob job = NewJob(DCO_ELogiJob.EXTRACT, g.GetOwner().GetOrigin(), hub, now);
 		job.m_aGroups.Insert(g);
-		Log(job, "queue", string.Format("group=%1 units=%2 state=%3", grp.GetName(), g.GetUnitCount(), g.GetState()));
+		Log(job, "queue", string.Format("group=%1 units=%2 state=%3", DCO_Log.IdGroup(grp), g.GetUnitCount(), g.GetState()));
 	}
 
 	protected void ScanCasualties(AICommander_BaseComponent cmd, SCR_AIGroup grp, float now)
@@ -1107,6 +1128,16 @@ class DCO_Logistics
 			return null;
 		}
 
+		int slotsCleared;
+		if (newGrp.m_aUnitPrefabSlots)
+		{
+			slotsCleared = newGrp.m_aUnitPrefabSlots.Count();
+			newGrp.m_aUnitPrefabSlots.Clear();
+		}
+		ChimeraAIWorld splitAiWorld = ChimeraAIWorld.Cast(GetGame().GetAIWorld());
+		if (splitAiWorld)
+			splitAiWorld.PurgeSpawnRequestsForGroup(newGrp);
+
 		newGrp.SetFaction(template.GetFaction());
 		foreach (AIAgent a : agents)
 		{
@@ -1115,6 +1146,8 @@ class DCO_Logistics
 				old.RemoveAgent(a);
 			newGrp.AddAgent(a);
 		}
+		DCO_Perf.Count("grp:split_slots");
+		DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, "-", string.Format("grp_split_slots grp=%1 from=%2 cleared=%3 agents=%4", DCO_Log.IdGroup(newGrp), DCO_Log.IdGroup(template), slotsCleared, newGrp.GetAgentsCount()));
 
 		float inheritT0 = System.GetTickCount();
 		SCR_EditableEntityComponent inheritFrom = DCO_SettingsPersist.Editable(template);
@@ -1417,7 +1450,7 @@ class DCO_Logistics
 		grp.CompleteAllWaypoints();
 		esc.MoveTo(wp, now);
 		job.m_Escort = esc;
-		Log(job, "escort", "group=" + grp.GetName());
+		Log(job, "escort", "group=" + DCO_Log.IdGroup(grp));
 	}
 
 	protected void ReleaseEscort(DCO_LogiJob job)

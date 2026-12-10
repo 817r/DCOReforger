@@ -81,9 +81,17 @@ class DCO_WeaponPickup
 
 	protected static bool CollectWeapon(IEntity e)
 	{
-		if (!e.GetParent() && !ChimeraCharacter.Cast(e) && IsLongGun(BaseWeaponComponent.Cast(e.FindComponent(BaseWeaponComponent))))
+		if (!e.GetParent() && !ChimeraCharacter.Cast(e) && e.FindComponent(InventoryItemComponent) && IsLongGun(BaseWeaponComponent.Cast(e.FindComponent(BaseWeaponComponent))))
 			s_aQuery.Insert(e);
 		return true;
+	}
+
+	static bool Place(SCR_InventoryStorageManagerComponent inv, BaseInventoryStorageComponent ws, IEntity weapon, int slotId)
+	{
+		InventoryItemComponent iic = InventoryItemComponent.Cast(weapon.FindComponent(InventoryItemComponent));
+		if (iic && iic.GetParentSlot())
+			return inv.TryMoveItemToStorage(weapon, ws, slotId);
+		return inv.TryInsertItemInStorage(weapon, ws, slotId);
 	}
 
 	static bool Booked(IEntity w, float now)
@@ -252,7 +260,8 @@ class DCO_WeaponPickup
 				if (cd > radius)
 					continue;
 				FactionAffiliationComponent cf = FactionAffiliationComponent.Cast(c.FindComponent(FactionAffiliationComponent));
-				if (!enemyOk && mine && cf && cf.GetAffiliatedFaction() && !mine.IsFactionFriendly(cf.GetAffiliatedFaction()))
+				Faction dcoSeenCf = DCO_Util.SeenFaction(c);
+				if (!enemyOk && mine && cf && dcoSeenCf && !mine.IsFactionFriendly(dcoSeenCf))
 				{
 					rFaction++;
 					continue;
@@ -325,8 +334,77 @@ class DCO_WeaponPickup
 	}
 }
 
+class DCO_PickupSwapCB : ScriptedInventoryOperationCallback
+{
+	SCR_InventoryStorageManagerComponent m_Inv;
+	BaseInventoryStorageComponent m_Storage;
+	IEntity m_Weapon;
+	int m_iSlot;
+	string m_sWho;
+
+	override protected void OnComplete()
+	{
+		if (!m_Inv || !m_Storage || !m_Weapon)
+			return;
+		bool placed = DCO_WeaponPickup.Place(m_Inv, m_Storage, m_Weapon, m_iSlot);
+		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, m_sWho, string.Format("pickup_swap who=%1 weapon=%2 slot=%3 placed=%4", m_sWho, DCO_Util.PrefabShort(m_Weapon), m_iSlot, DCO_Util.B01(placed)));
+	}
+}
+
 class DCO_AIPickupWeaponBehavior : DCO_TakeBehavior
 {
+	protected ref DCO_PickupSwapCB m_DCOSwapCB;
+
+	protected bool DCO_Equip(SCR_InventoryStorageManagerComponent inv, IEntity me)
+	{
+		BaseWeaponManagerComponent wm = BaseWeaponManagerComponent.Cast(me.FindComponent(BaseWeaponManagerComponent));
+		EquipedWeaponStorageComponent ws = EquipedWeaponStorageComponent.Cast(me.FindComponent(EquipedWeaponStorageComponent));
+		WeaponComponent wc = WeaponComponent.Cast(m_DCOWeapon.FindComponent(WeaponComponent));
+		WeaponSlotComponent target;
+		int cur = -1;
+		if (wm && wc)
+		{
+			if (wm.GetCurrentSlot())
+				cur = wm.GetCurrentSlot().GetWeaponSlotIndex();
+			array<WeaponSlotComponent> slots = {};
+			wm.GetWeaponsSlots(slots);
+			foreach (WeaponSlotComponent s : slots)
+			{
+				if (s.GetWeaponSlotType() != wc.GetWeaponSlotType())
+					continue;
+				IEntity held = s.GetWeaponEntity();
+				if (!held)
+				{
+					target = s;
+					break;
+				}
+				BaseWeaponComponent hwc = BaseWeaponComponent.Cast(held.FindComponent(BaseWeaponComponent));
+				if (!target && DCO_WeaponPickup.IsLongGun(hwc) && DCO_WeaponPickup.Loaded(hwc) <= 0)
+					target = s;
+			}
+		}
+		int slotId = -1;
+		IEntity old;
+		if (target)
+		{
+			slotId = target.GetWeaponSlotIndex();
+			old = target.GetWeaponEntity();
+		}
+		string who = DCO_Log.IdUnit(me);
+		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, who, string.Format("pickup_equip_try who=%1 weapon=%2 slot=%3 cur=%4 replaces=%5 src=%6", who, DCO_Util.PrefabShort(m_DCOWeapon), slotId, cur, DCO_Util.PrefabShort(old), DCO_Util.B01(m_DCOCorpse != null)));
+		if (!target || !ws)
+			return inv.EquipWeapon(m_DCOWeapon, null, true);
+		if (!old)
+			return DCO_WeaponPickup.Place(inv, ws, m_DCOWeapon, slotId);
+		m_DCOSwapCB = new DCO_PickupSwapCB();
+		m_DCOSwapCB.m_Inv = inv;
+		m_DCOSwapCB.m_Storage = ws;
+		m_DCOSwapCB.m_Weapon = m_DCOWeapon;
+		m_DCOSwapCB.m_iSlot = slotId;
+		m_DCOSwapCB.m_sWho = who;
+		return inv.TryRemoveItemFromStorage(old, ws, m_DCOSwapCB);
+	}
+
 	protected IEntity m_DCOWeapon;
 	protected IEntity m_DCOCorpse;
 	protected string m_sDCOReason;
@@ -455,7 +533,7 @@ class DCO_AIPickupWeaponBehavior : DCO_TakeBehavior
 		}
 		BaseWeaponComponent wc = BaseWeaponComponent.Cast(m_DCOWeapon.FindComponent(BaseWeaponComponent));
 		typename well = DCO_WeaponPickup.WellOf(wc);
-		if (!inv.EquipWeapon(m_DCOWeapon, null, true))
+		if (!DCO_Equip(inv, me))
 		{
 			m_sDCOResult = "equip_refused";
 			return 0;

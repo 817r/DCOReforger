@@ -151,7 +151,7 @@ class DCO_TerrainObjectives
 		t.m_vPos = best;
 		DCO_CommanderDefense def = cmd.GetDefense();
 		if (def)
-			t.m_Group = def.PickReserve(cmd, best, false, true, null, 1500.0);
+			t.m_Group = def.PickReserve(cmd, best, false, true, null, 1500.0, DCO_EGroupJob.SBF | DCO_EGroupJob.RESERVE);
 		if (!t.m_Group)
 		{
 			Log(cmd, t, "skip", "no_group");

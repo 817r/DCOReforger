@@ -189,8 +189,48 @@ class CMD_ThreatResponseComponent : ScriptComponent
 		DCO_OnReportEvent(entry);
 	}
 
+	protected bool DCO_HvtCommandSeen(CMD_ContactReport report, DCO_GroupUtilityComponent grp)
+	{
+		if (!m_Commander || !grp || !grp.GetOwner() || report.m_vTruePos == vector.Zero || DCO_Ctx.TuneForCmd(m_Commander, "thr.hunt_cmd", 1.0) <= 0)
+			return false;
+		if (vector.DistanceXZ(grp.GetOwner().GetOrigin(), report.m_vTruePos) > DCO_Ctx.TuneForCmd(m_Commander, "thr.cmd_spot_m", 200.0))
+			return false;
+		AICommander_ManagerComponent mgr = AICommander_ManagerComponent.GetInstance();
+		if (!mgr)
+			return false;
+		foreach (AICommander_BaseComponent other : mgr.m_aCommander)
+		{
+			if (!other || other == m_Commander || other.GetCommanderFactionKey() == m_Commander.GetCommanderFactionKey() || other.DCO_CmdDead() || !other.m_DCOCmdGroup || !other.m_DCOCmdGroup.GetOwner())
+				continue;
+			if (vector.DistanceXZ(other.m_DCOCmdGroup.GetOwner().GetOrigin(), report.m_vTruePos) <= 40.0)
+				return true;
+		}
+		return false;
+	}
+
+	protected bool DCO_ClusterCmdSeen(CMD_ThreatCluster cluster, float now)
+	{
+		foreach (CMD_ThreatEntry ce : cluster.m_aMembers)
+		{
+			if (ce && ce.m_fDCOCmdSeenAt >= 0 && now - ce.m_fDCOCmdSeenAt <= 300.0)
+				return true;
+		}
+		return false;
+	}
+
 	protected void ApplyReportIntel(CMD_ThreatEntry e, CMD_ContactReport report, DCO_GroupUtilityComponent grp)
 	{
+		if (DCO_HvtCommandSeen(report, grp))
+		{
+			if (e.m_fDCOCmdSeenAt < 0 || report.m_fInfoTime - e.m_fDCOCmdSeenAt > 60.0)
+			{
+				DCO_Perf.Count("threat:hvt_command");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(m_Commander), string.Format("threat_hvt_command cmd=%1 reporter=%2 pos=%3 spot_m=%4 first=%5", m_Commander.GetCommanderUID(), DCO_Log.IdGroup(AIGroup.Cast(grp.GetOwner())), DCO_Util.XZ(report.m_vPosition), Math.Round(vector.DistanceXZ(grp.GetOwner().GetOrigin(), report.m_vTruePos)), DCO_Util.B01(e.m_fDCOCmdSeenAt < 0)));
+				m_Commander.DCO_WakeThink("hvt");
+			}
+			e.m_fDCOCmdSeenAt = report.m_fInfoTime;
+			e.m_bLowPriority = false;
+		}
 		e.m_fUncertainty         = report.m_fUncertainty;
 		e.m_vVelocity            = report.m_vVelocity;
 		e.m_vTruePos             = report.m_vTruePos;
@@ -340,7 +380,7 @@ class CMD_ThreatResponseComponent : ScriptComponent
 
 		if (!requestingGrp.GetOwner())
 			return;
-		if (m_Commander && m_Commander.DCO_IsPaused())
+		if (m_Commander && (m_Commander.DCO_IsPaused() || m_Commander.DCO_CmdDead()))
 		{
 			SquadReinfSkip(requestingGrp, "commander_paused", 0, 0);
 			return;
@@ -618,6 +658,22 @@ class CMD_ThreatResponseComponent : ScriptComponent
 			CMD_FlankTracker t = m_aFlankers[i];
 			if (!t.m_Group)
 			{
+				m_aFlankers.Remove(i);
+				continue;
+			}
+
+			DCO_EGroupTask ft = t.m_Group.GetTask();
+			if (ft != DCO_EGroupTask.FLANK && !(t.m_bArmored && ft == DCO_EGroupTask.NONE && t.m_Group.m_iDCOThreatAct == CMD_EThreatAction.COUNTERATTACK))
+			{
+				AIGroup rg = AIGroup.Cast(t.m_Group.GetOwner());
+				if (rg && t.m_SweepWp)
+				{
+					rg.RemoveWaypoint(t.m_SweepWp);
+					SCR_EntityHelper.DeleteEntityAndChildren(t.m_SweepWp);
+				}
+				DCO_Perf.Count("threat:flank_release_retasked");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(m_Commander), string.Format("threat_flank_release mission=%1 grp=%2 why=retasked armored=%3 released=0 task=%4 retargets=%5",
+					t.m_iMission, DCO_Log.IdGroup(rg), t.m_bArmored, typename.EnumToString(DCO_EGroupTask, ft), t.m_iRetargets));
 				m_aFlankers.Remove(i);
 				continue;
 			}
@@ -1513,8 +1569,13 @@ class CMD_ThreatResponseComponent : ScriptComponent
 			if (m_Commander.DCO_FriendContactAtObj(obj, fcSrc))
 			{
 				m_Commander.DCO_AssaultGo(obj, worldTime, "threat_support");
-				how = "assault_go";
-				DCO_GroupUtilityComponent rg = m_Commander.FindBestIdleGroupForTask_Public(DCO_EGroupTask.ATTACK, c);
+				how = "assault_skip";
+				DCO_GroupUtilityComponent rg;
+				if (m_Commander.IsAssaultReleased(obj))
+				{
+					how = "assault_go";
+					rg = m_Commander.FindBestIdleGroupForTask_Public(DCO_EGroupTask.ATTACK, c);
+				}
 				if (rg && !rg.IsPlayerGroup() && m_Commander.CanCommitGroup(rg) && vector.DistanceXZ(rg.GetOwner().GetOrigin(), c) <= 1500.0)
 				{
 					m_Commander.TacticAssault(rg, obj, worldTime);
@@ -2808,7 +2869,8 @@ class CMD_ThreatResponseComponent : ScriptComponent
 		}
 		bool remembered = now - led.m_fMissionDoneAt <= 300.0;
 		bool lowOnly = IsLowPriorityOnly(cluster, gate);
-		if (!mission && !remembered && (cluster.m_fCombinedScore < gate || lowOnly))
+		bool dcoHvtCmd = DCO_ClusterCmdSeen(cluster, now);
+		if (!mission && !remembered && !dcoHvtCmd && (cluster.m_fCombinedScore < gate || lowOnly))
 		{
 			DCO_Perf.Count("threat:gate_skip");
 			if (now - led.m_fGateLogAt >= 30.0)
@@ -2824,6 +2886,8 @@ class CMD_ThreatResponseComponent : ScriptComponent
 
 		CMD_ThreatAssessment a = Assess(cluster, now);
 		ScoreActions(a, cluster);
+		if (dcoHvtCmd)
+			a.m_bForceArty = true;
 
 		CMD_ThreatMission ms = mission;
 		if (!ms)
@@ -3032,7 +3096,7 @@ class CMD_ThreatResponseComponent : ScriptComponent
 
 		if (!Replication.IsServer())
 			return;
-		if (m_Commander && m_Commander.DCO_IsPaused())
+		if (m_Commander && (m_Commander.DCO_IsPaused() || m_Commander.DCO_CmdDead()))
 			return;
 
 		m_fThinkTimer += timeSlice;

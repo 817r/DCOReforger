@@ -94,6 +94,7 @@ class CMD_ThreatEntry
 	int				  m_iReinforcementSentNumber;
 	DCO_GroupUtilityComponent m_sEngagingGroupName;
 	float m_fLastReinforcementTime = 0.0;
+	float m_fDCOCmdSeenAt = -1;
 	float m_fLastArtilleryTime     = 0.0;
 	bool  m_bArtilleryCalled       = false;
 

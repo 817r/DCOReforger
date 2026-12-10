@@ -228,6 +228,7 @@ modded class AICommander_BaseComponent
 		DCO_ReleaseStaleSbf(worldTime);
 		if (!Replication.IsServer())
 			return;
+		DCO_RosterTick();
 
 		m_eCommanderState = CMD_ECommanderState.PLANNING;
 
@@ -247,6 +248,7 @@ modded class AICommander_BaseComponent
 		ReclaimStaleAssignments(worldTime);
 
 		m_iManpowerTotalCache = GetTotalManpower();
+		DCO_ReserveTick(worldTime);
 
 		if (m_bAllIn && m_bAllInRearDefenders && m_eCommanderMode != CMD_ECommanderMode.DEFENSIVE)
 			ReleaseRearDefenders();
@@ -290,6 +292,8 @@ modded class AICommander_BaseComponent
 		m_Frontline.TrySendRecon(this, worldTime);
 
 		SendIdleGroupsToReserve();
+		DCO_MarkLeftovers();
+		DCO_ForceLog(mgr, worldTime);
 
 		if (m_bPlayerTasking)
 			m_PlayerTasking.Update(this);
@@ -314,6 +318,100 @@ modded class AICommander_BaseComponent
 				best = d;
 		}
 		return best;
+	}
+
+	protected void DCO_ForceLog(AICommander_ManagerComponent mgr, float worldTime)
+	{
+		float minMen = DCO_Ctx.TuneForCmd(this, "tac.min_attack_men", 3.0);
+		map<string, int> tasks = new map<string, int>();
+		map<string, int> idle = new map<string, int>();
+		int squads;
+		int men;
+		string reserve;
+		foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
+		{
+			if (!g || !g.GetOwner() || g.GetUnitCount() <= 0)
+				continue;
+			squads++;
+			men += g.GetUnitCount();
+			DCO_EGroupTask t = g.GetTask();
+			string tn = typename.EnumToString(DCO_EGroupTask, t);
+			tasks.Set(tn, tasks.Get(tn) + 1);
+			if (g.m_bDCOReserve)
+				reserve += DCO_Log.IdGroup(AIGroup.Cast(g.GetOwner())) + ":" + tn + " ";
+			if (t != DCO_EGroupTask.NONE && t != DCO_EGroupTask.PATROL)
+				continue;
+			string why = "free";
+			if (g.m_bDCOReserve)
+			{
+				why = DCO_ReserveFreeWhy(g, worldTime);
+				if (why.IsEmpty())
+					why = "free";
+				why = "reserve_" + why;
+			}
+			else if (g.IsPlayerGroup())
+				why = "player";
+			else if (g.IsMortar() || g.IsDedicatedTransport())
+				why = "support";
+			else if (g.GetUnitCount() < minMen)
+				why = "small";
+			else if (g.IsInTransport())
+				why = "transport";
+			else if (g.DCO_IsHeld())
+				why = "held";
+			else if (g.GetGroupObjective())
+				why = "has_objective";
+			else if (g.HasState(DCO_EGroupState.IN_CONTACT))
+				why = "contact";
+			else if (!g.CanItHaveOrder())
+				why = "no_order";
+			else if (!g.CanCommanderOverrideRole())
+				why = "role_locked";
+			else if (!g.IsAvailableReserve())
+				why = "not_available";
+			else if (g.IsMoving())
+				why = "moving";
+			else if (g.m_bDCODefOk)
+				why = "free_left_over";
+			idle.Set(why, idle.Get(why) + 1);
+		}
+		string taskText;
+		foreach (string tk, int tv : tasks)
+			taskText += tk + "=" + tv.ToString() + " ";
+		string idleText;
+		foreach (string ik, int iv : idle)
+			idleText += ik + "=" + iv.ToString() + " ";
+		DCO_Perf.Count("cmd:force_log");
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd_force cmd=%1 squads=%2 men=%3 policy_reserve=%4 tasks=[ %5] idle=[ %6] reserve=[ %7] all_in=%8 reserve_only=%9", m_sCommanderUID, squads, men, m_iReserveSquads, taskText, idleText, reserve, DCO_Util.B01(m_bAllIn), DCO_Util.B01(m_bDCOReserveOnly)));
+		if (!mgr)
+			return;
+		foreach (CMD_AICommanderObjectiveComponent obj : mgr.m_aObjective)
+		{
+			if (!obj || !obj.GetOwner())
+				continue;
+			map<string, int> ot = new map<string, int>();
+			int os;
+			int om;
+			foreach (DCO_GroupUtilityComponent og : m_aOwnedGroup)
+			{
+				if (!og || og.GetUnitCount() <= 0 || og.GetGroupObjective() != obj)
+					continue;
+				os++;
+				om += og.GetUnitCount();
+				string on = typename.EnumToString(DCO_EGroupTask, og.GetTask());
+				ot.Set(on, ot.Get(on) + 1);
+			}
+			if (os <= 0)
+				continue;
+			string otText;
+			foreach (string ok, int ov : ot)
+				otText += ok + "=" + ov.ToString() + " ";
+			bool mine = obj.IsCapturedBy(m_sFactionKey);
+			int need = obj.GetDefendGroupCount();
+			if (!mine)
+				need = GetRequiredAttackGroups(obj);
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("obj_force cmd=%1 obj=%2 mine=%3 squads=%4 men=%5 need=%6 tasks=[ %7]", m_sCommanderUID, obj.GetLogName(), DCO_Util.B01(mine), os, om, need, otText));
+		}
 	}
 
 	protected void DCO_OpportunityGrab(AICommander_ManagerComponent mgr, float worldTime)
@@ -362,22 +460,63 @@ modded class AICommander_BaseComponent
 		return "none";
 	}
 
-	protected bool DCO_ReserveFree(DCO_GroupUtilityComponent g, float worldTime)
+	protected string DCO_ReserveFreeWhy(DCO_GroupUtilityComponent g, float worldTime)
 	{
 		if (!g || !g.GetOwner() || g.IsPlayerGroup() || g.IsMortar() || g.IsDedicatedTransport())
-			return false;
-		if (g.GetGroupObjective() || g.HasState(DCO_EGroupState.IN_CONTACT))
-			return false;
-		if (!g.IsAvailableReserve() || !g.CanItHaveOrder() || !g.CanCommanderOverrideRole())
-			return false;
+			return "not_infantry_ai";
+		if (g.GetGroupObjective())
+			return "has_objective";
+		if (g.HasState(DCO_EGroupState.IN_CONTACT))
+			return "contact";
+		if (g.DCO_IsHeld())
+			return "held";
+		if (!g.IsAvailableReserve())
+			return "not_available";
+		if (!g.CanItHaveOrder())
+			return "no_order";
+		if (!g.CanCommanderOverrideRole())
+			return "role_locked";
 		DCO_EGroupTask t = g.GetTask();
+		if (t != DCO_EGroupTask.NONE && t != DCO_EGroupTask.PATROL)
+			return "tasked";
+		if (!DCO_CanDefend(g))
+			return "attack_first";
 		if (t == DCO_EGroupTask.NONE)
-			return true;
-		if (t != DCO_EGroupTask.PATROL || g.DCO_ReserveJob() == 0)
-			return false;
+			return "";
+		if (g.DCO_ReserveJob() == 0)
+			return "patrolling";
 		SCR_AIGroup grp = SCR_AIGroup.Cast(g.GetOwner());
-		bool idle = !grp || !grp.GetCurrentWaypoint();
-		return idle || worldTime - g.DCO_ReserveJobAt() > 900.0;
+		if (!grp || !grp.GetCurrentWaypoint() || worldTime - g.DCO_ReserveJobAt() > 900.0)
+			return "";
+		return "job_running";
+	}
+
+	protected bool DCO_ReserveFree(DCO_GroupUtilityComponent g, float worldTime)
+	{
+		return DCO_ReserveFreeWhy(g, worldTime).IsEmpty();
+	}
+
+	protected void DCO_ReserveJobsSkip(string why, float worldTime, bool defensive)
+	{
+		DCO_Perf.Count("reserve:jobs_skip_" + why);
+		map<string, int> reasons = new map<string, int>();
+		foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
+		{
+			if (!g || !g.GetOwner() || g.GetUnitCount() <= 0)
+				continue;
+			string r = DCO_ReserveFreeWhy(g, worldTime);
+			if (r.IsEmpty())
+				r = "free";
+			if (g.m_bDCOReserve)
+				r = "reserve_" + r;
+			reasons.Set(r, reasons.Get(r) + 1);
+		}
+		string text;
+		foreach (string rk, int rv : reasons)
+			text += rk + "=" + rv.ToString() + " ";
+		if (!DCO_RoleOnce("rjobs|" + why + "|" + text, 300.0))
+			return;
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_jobs_skip cmd=%1 why=%2 mode=%3 defensive=%4 squads=[ %5]", m_sCommanderUID, why, m_iReserveEmployment, DCO_Util.B01(defensive), text));
 	}
 
 	protected bool DCO_LinkPair(vector objPos, float worldTime, out vector a, out vector b, out string key)
@@ -479,7 +618,12 @@ modded class AICommander_BaseComponent
 	protected void DCO_ReserveJobs(float worldTime, bool defensive)
 	{
 		int mode = m_iReserveEmployment;
-		if (mode <= 0 || !m_Ops || worldTime - m_fDCOReserveJobsAt < 60.0)
+		if (mode <= 0 || !m_Ops)
+		{
+			DCO_ReserveJobsSkip("mode_off", worldTime, defensive);
+			return;
+		}
+		if (worldTime - m_fDCOReserveJobsAt < 60.0)
 			return;
 		m_fDCOReserveJobsAt = worldTime;
 		CMD_AICommanderObjectiveComponent main;
@@ -492,7 +636,10 @@ modded class AICommander_BaseComponent
 		{
 			main = m_Ops.GetMainEffort();
 			if (!main || !main.GetOwner())
+			{
+				DCO_ReserveJobsSkip("no_main_effort", worldTime, defensive);
 				return;
+			}
 			objPos = main.GetOwner().GetOrigin();
 			objR = main.GetRadius();
 			rear = TacticStagingPos(main);
@@ -507,7 +654,10 @@ modded class AICommander_BaseComponent
 			else
 				main = DCO_OwnObjNearest(GetOwner().GetOrigin());
 			if (!main || !main.GetOwner())
+			{
+				DCO_ReserveJobsSkip("no_own_objective", worldTime, defensive);
 				return;
+			}
 			objPos = main.GetOwner().GetOrigin();
 			objR = main.GetRadius();
 			src = "self";
@@ -524,8 +674,11 @@ modded class AICommander_BaseComponent
 			rear = DCO_Util.Surface(objPos - axis * (objR + 150.0));
 		}
 		axis[1] = 0;
-		if (axis.Length() < 1.0)
+		if (axis.Length() < 0.5)
+		{
+			DCO_ReserveJobsSkip("no_axis", worldTime, defensive);
 			return;
+		}
 		axis.Normalize();
 		vector side = Vector(-axis[2], 0, axis[0]);
 		string mainName = main.GetLogName();
@@ -536,9 +689,34 @@ modded class AICommander_BaseComponent
 				free.Insert(g);
 		}
 		if (free.IsEmpty())
+		{
+			DCO_ReserveJobsSkip("no_free_squad", worldTime, defensive);
 			return;
+		}
 		int useMax = Math.Ceil(free.Count() * 0.5);
 		int used = 0;
+		if (mode >= 2)
+		{
+			foreach (CMD_AICommanderObjectiveComponent co : DCO_AllObjectives())
+			{
+				if (used >= useMax || free.IsEmpty())
+					break;
+				float capAt;
+				if (!co || !co.GetOwner() || !m_mDCOCapturedAt.Find(co, capAt) || worldTime - capAt > 600.0)
+					continue;
+				if (!co.IsCapturedBy(m_sFactionKey) || DCO_DefShortfall.Defenders(this, co) > 0)
+					continue;
+				float dd;
+				DCO_GroupUtilityComponent dg = DCO_NearestFree(free, co.GetOwner().GetOrigin(), dd);
+				if (!dg)
+					break;
+				StartObjectiveGarrison(dg, co, worldTime);
+				dg.DCO_SetReserveJob(3, worldTime);
+				free.RemoveItem(dg);
+				used++;
+				DCO_ReserveJobLog("local_defend", DCO_Log.IdGroup(AIGroup.Cast(dg.GetOwner())), co.GetOwner().GetOrigin(), co.GetLogName(), "captured_s=" + Math.Round(worldTime - capAt).ToString());
+			}
+		}
 		vector qpos = DCO_Util.Surface(rear - axis * 120.0);
 		if (defensive)
 			qpos = DCO_Util.Surface(objPos - axis * (objR + 60.0));
@@ -589,25 +767,6 @@ modded class AICommander_BaseComponent
 					DCO_ReserveJobLog("op_random", "-", opX, mainName, "src=random");
 				}
 			}
-		}
-		foreach (CMD_AICommanderObjectiveComponent co : DCO_AllObjectives())
-		{
-			if (used >= useMax || free.IsEmpty())
-				break;
-			float capAt;
-			if (!co || !co.GetOwner() || !m_mDCOCapturedAt.Find(co, capAt) || worldTime - capAt > 600.0)
-				continue;
-			if (!co.IsCapturedBy(m_sFactionKey) || DCO_DefShortfall.Defenders(this, co) > 0)
-				continue;
-			float dd;
-			DCO_GroupUtilityComponent dg = DCO_NearestFree(free, co.GetOwner().GetOrigin(), dd);
-			if (!dg)
-				break;
-			StartObjectiveGarrison(dg, co, worldTime);
-			dg.DCO_SetReserveJob(3, worldTime);
-			free.RemoveItem(dg);
-			used++;
-			DCO_ReserveJobLog("local_defend", DCO_Log.IdGroup(AIGroup.Cast(dg.GetOwner())), co.GetOwner().GetOrigin(), co.GetLogName(), "captured_s=" + Math.Round(worldTime - capAt).ToString());
 		}
 		foreach (DCO_GroupUtilityComponent lg : free)
 		{
@@ -763,11 +922,50 @@ modded class AICommander_BaseComponent
 			if (ko && m_Tactics && m_Tactics.GetPlan(ko) && !m_OpPlanner.Contains(ko))
 				keepOps.Insert(ko);
 		}
+		array<CMD_AICommanderObjectiveComponent> preOp = {};
+		preOp.InsertAll(m_aObjective);
 		m_OpPlanner.Apply(this, m_aObjective, worldTime);
 		foreach (CMD_AICommanderObjectiveComponent kk : keepOps)
 		{
 			if (!m_aObjective.Contains(kk) && !m_OpPlanner.Contains(kk))
 				m_aObjective.Insert(kk);
+		}
+		if (!DCO_TacticTest.ForCommander(this) && m_Tactics)
+		{
+			int parFree = m_Tactics.FreeGroups(this);
+			string parMain = "-";
+			CMD_AICommanderObjectiveComponent parMainObj = m_OpPlanner.Main();
+			if (parMainObj)
+			{
+				parMain = parMainObj.GetLogName();
+				parFree -= Math.Max(0, Math.Max(GetRequiredAttackGroups(parMainObj), m_OpPlanner.NeedOf(parMainObj)) - parMainObj.GetCurrentAssignedGroupCount(m_sFactionKey));
+			}
+			for (int parPass = 0; parPass < 2; parPass++)
+			{
+				foreach (CMD_AICommanderObjectiveComponent po : preOp)
+				{
+					if (m_aObjective.Count() >= objCap)
+						break;
+					if (!po || m_aObjective.Contains(po) || m_OpPlanner.Contains(po))
+						continue;
+					bool parHeld = HasCommittedGroups(po);
+					int parNeed = GetRequiredAttackGroups(po);
+					bool parFit = parHeld || parFree >= parNeed;
+					if (!parHeld && (parFree <= 0 || (parPass == 0 && !parFit)))
+					{
+						DCO_Perf.Count("obj:parallel_skip");
+						if (parPass == 1 && DCO_RoleOnce(po.GetLogName() + "|parallel_skip", 300.0))
+							DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("obj_parallel_skip cmd=%1 obj=%2 reason=no_free_squad free=%3 need=%4 main=%5", m_sCommanderUID, po.GetLogName(), parFree, parNeed, parMain));
+						continue;
+					}
+					m_aObjective.Insert(po);
+					DCO_Perf.Count("obj:parallel");
+					if (DCO_RoleOnce(po.GetLogName() + "|parallel", 300.0))
+						DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("obj_parallel cmd=%1 obj=%2 slot=%3 cap=%4 main=%5 fit=%6 held=%7 free=%8 need=%9", m_sCommanderUID, po.GetLogName(), m_aObjective.Count(), objCap, parMain, DCO_Util.B01(parFit), DCO_Util.B01(parHeld), parFree, parNeed));
+					if (!parHeld)
+						parFree = Math.Max(0, parFree - parNeed);
+				}
+			}
 		}
 
 		if (m_aObjective.IsEmpty())
@@ -800,6 +998,7 @@ modded class AICommander_BaseComponent
 		}
 
 		DCO_AttackWatchdog(worldTime);
+		DCO_MarkLeftovers();
 
 		if (m_bDebugMode)
 			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd=%1 THINK OFFENSIVE", m_sCommanderUID));

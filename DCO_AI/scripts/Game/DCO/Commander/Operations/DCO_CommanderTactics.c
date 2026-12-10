@@ -59,6 +59,9 @@ class DCO_TacticPlan
 	float m_fIntelConf0;
 	float m_fArrivedAt = -1;
 	vector m_vDCOFollowAt;
+	float m_fDCOMtcBest = -1;
+	float m_fDCOMtcBestAt;
+	bool m_bDCOMtcEnroute;
 	string m_sLearnCtx;
 	string m_sLearnCtxTR;
 	string m_sLearnVs;
@@ -151,6 +154,7 @@ class DCO_TacticSituation
 	bool m_bFireSupport;
 	bool m_bOtherObjective;
 	float m_fMinRatio;
+	float m_fEnemy = 1;
 	bool m_bEnemyMG;
 	bool m_bEnemyInbound;
 	int m_iIntel;
@@ -305,6 +309,10 @@ class DCO_CommanderTactics
 		m_mPlans.Remove(obj);
 
 		DCO_TacticSituation s = Assess(cmd, obj, now);
+		int draftWant = Math.ClampInt(cmd.GetRequiredAttackGroups(obj), 1, 4) - s.m_iGroups;
+		float draftMen = (s.m_fMinRatio - s.m_fRatio) * s.m_fEnemy;
+		if ((draftWant > 0 || draftMen > 0) && cmd.DCO_DraftDefenders(obj, draftWant, now, draftMen, DCO_Force.Max(cmd, "attack") - s.m_iGroups) > 0)
+			s = Assess(cmd, obj, now);
 		if (DCO_TacticTest.ForceSelect(cmd, obj))
 			mask = Bit(DCO_TacticTest.Tactic());
 		int usable = mask & cmd.GetAllowedTactics();
@@ -551,6 +559,7 @@ class DCO_CommanderTactics
 		if (intel.m_bArmor)
 			enemy += 8.0;
 		s.m_fRatio = friendly / Math.Max(enemy, 1);
+		s.m_fEnemy = Math.Max(enemy, 1);
 		s.m_fConfidence = intel.m_fConfidence;
 		s.m_bEverSeen = intel.m_bEverSeen;
 		s.m_bNight = CMD_ThreatResponseComponent.IsNight();
@@ -830,6 +839,19 @@ class DCO_CommanderTactics
 		return g.IsAvailableReserve() && g.CanItHaveOrder() && cmd.DCO_AttackFit(g) && cmd.CanCommitGroup(g, true);
 	}
 
+	int FreeGroups(AICommander_BaseComponent cmd)
+	{
+		int n;
+		foreach (DCO_GroupUtilityComponent g : cmd.GetOwnedGroups())
+		{
+			if (!g || !g.GetOwner() || g.GetUnitCount() <= 0 || g.GetGroupObjective())
+				continue;
+			if (g.IsPlayerGroup() || IsUsable(cmd, g))
+				n++;
+		}
+		return n;
+	}
+
 	protected bool IsCommittedTo(DCO_GroupUtilityComponent g, CMD_AICommanderObjectiveComponent obj)
 	{
 		if (!g || !obj || g.IsPlayerGroup() || g.IsMortar())
@@ -865,6 +887,15 @@ class DCO_CommanderTactics
 				continue;
 			if (!DCO_GroupJobs.Gate(cmd, g, jm, "tac_pick"))
 				continue;
+			if ((job & DCO_EGroupJob.RECON) != 0)
+			{
+				string rx = cmd.DCO_ReconExclude(g);
+				if (!rx.IsEmpty())
+				{
+					cmd.DCO_ReconSkip(g, rx);
+					continue;
+				}
+			}
 			if (small && g.GetUnitCount() > 6.0)
 				continue;
 			if (fireSupport && !g.HasMG() && !g.IsArmor())
@@ -1809,23 +1840,53 @@ class DCO_CommanderTactics
 				limit = AggWait(cmd, "tac.stall_contact_s", 120.0, DCO_Ctx.TuneForCmd(cmd, "agg.wait_floor_s", 30.0));
 			if (now - p.m_mProgressAt.Get(g) < limit)
 				continue;
-			string how = "reroute";
-			if (DCO_Ctx.TuneForCmd(cmd, "tac.push_keep_route", 0) > 0 && g.IsGroupHaveWaypoint())
-			{
-				how = "keep_route";
-				SCR_AIGroupUtilityComponent pu = SCR_AIGroupUtilityComponent.Cast(g.GetOwner().FindComponent(SCR_AIGroupUtilityComponent));
-				if (pu)
-					pu.DCO_ForcePosture(DCO_GroupTactics.AGGRESIVE, GetGame().GetWorld().GetWorldTime(), 90000.0, false, "tactic_push");
-			}
-			else
-				cmd.TacticAssault(g, obj, now);
-			float drive = DCO_AssaultDrive.Start(g);
-			DCO_Perf.Count("tactic_push:" + how);
+			float drive;
+			string how = PushGroup(cmd, g, obj, now, drive);
 			p.m_mBestDist.Set(g, d);
 			p.m_mProgressAt.Set(g, now);
 			DCO_Perf.Count("tactic_push");
 			Event(string.Format("tactic_push obj=%1 tactic=%2 grp=%3 task=%4 dist=%5 contact=%6 drive_s=%7", obj.GetOwner().GetName(), Name(p.m_eTactic), g.GetOwner().GetName(), typename.EnumToString(DCO_EGroupTask, t), Math.Round(d), g.HasState(DCO_EGroupState.IN_CONTACT), Math.Round(drive)) + " how=" + how);
 		}
+	}
+
+	protected string PushGroup(AICommander_BaseComponent cmd, DCO_GroupUtilityComponent g, CMD_AICommanderObjectiveComponent obj, float now, out float drive)
+	{
+		string how = "reroute";
+		if (DCO_Ctx.TuneForCmd(cmd, "tac.push_keep_route", 1.0) > 0 && g.IsGroupHaveWaypoint())
+		{
+			how = "keep_route";
+			SCR_AIGroupUtilityComponent pu = SCR_AIGroupUtilityComponent.Cast(g.GetOwner().FindComponent(SCR_AIGroupUtilityComponent));
+			if (pu)
+				pu.DCO_ForcePosture(DCO_GroupTactics.AGGRESIVE, GetGame().GetWorld().GetWorldTime(), 90000.0, false, "tactic_push");
+		}
+		else
+			cmd.TacticAssault(g, obj, now, 131);
+		drive = DCO_AssaultDrive.Start(g);
+		DCO_Perf.Count("tactic_push:" + how);
+		return how;
+	}
+
+	int Press(AICommander_BaseComponent cmd, CMD_AICommanderObjectiveComponent obj, float now)
+	{
+		int n;
+		vector objPos = obj.GetOwner().GetOrigin();
+		foreach (DCO_GroupUtilityComponent g : cmd.GetOwnedGroups())
+		{
+			if (!g || !g.GetOwner() || g.GetGroupObjective() != obj || g.IsInTransport() || g.IsArmor() || g.IsPlayerGroup())
+				continue;
+			DCO_EGroupTask t = g.GetTask();
+			if (t != DCO_EGroupTask.ATTACK && t != DCO_EGroupTask.FLANK)
+				continue;
+			float d = vector.DistanceXZ(g.GetOwner().GetOrigin(), objPos);
+			if (d <= obj.GetRadius() * 0.8)
+				continue;
+			float drive;
+			string how = PushGroup(cmd, g, obj, now, drive);
+			n++;
+			DCO_Perf.Count("op_press");
+			Event(string.Format("op_press obj=%1 grp=%2 task=%3 dist=%4 contact=%5 drive_s=%6 how=%7", obj.GetOwner().GetName(), DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())), typename.EnumToString(DCO_EGroupTask, t), Math.Round(d), g.HasState(DCO_EGroupState.IN_CONTACT), Math.Round(drive), how));
+		}
+		return n;
 	}
 
 	protected void Consolidate(AICommander_BaseComponent cmd, DCO_TacticPlan p, float now)
@@ -1857,7 +1918,9 @@ class DCO_CommanderTactics
 			float d = vector.DistanceXZ(g.GetOwner().GetOrigin(), objPos);
 			if (d <= obj.GetRadius() * 0.8)
 				continue;
-			cmd.TacticAssault(g, obj, now);
+			cmd.TacticAssault(g, obj, now, 131);
+			if (g.GetTask() != DCO_EGroupTask.ATTACK)
+				continue;
 			DCO_AssaultDrive.Start(g);
 			p.m_mBestDist.Set(g, d);
 			p.m_mProgressAt.Set(g, now);
@@ -1962,9 +2025,35 @@ class DCO_CommanderTactics
 		DCO_GroupUtilityComponent lead = p.FirstWithRole(5);
 		DCO_ObjectiveIntel intel = cmd.GetOps().GetIntel(p.m_Obj);
 		DCO_GroupUtilityComponent follow = p.FirstWithRole(4);
-		bool contact = (lead && lead.HasState(DCO_EGroupState.IN_CONTACT)) || (follow && follow.HasState(DCO_EGroupState.IN_CONTACT))
-			|| (intel.m_bEverSeen && intel.m_fConfidence >= Math.Max(0.3, p.m_fIntelConf0 + 0.2));
-		if (contact || !lead || now - p.m_fStart > 600.0)
+		bool groupContact = (lead && lead.HasState(DCO_EGroupState.IN_CONTACT)) || (follow && follow.HasState(DCO_EGroupState.IN_CONTACT));
+		bool intelContact = intel.m_bEverSeen && intel.m_fConfidence >= Math.Max(0.3, p.m_fIntelConf0 + 0.2) && !(DCO_Ctx.TuneForCmd(cmd, "doc.occupy_empty", 1.0) > 0 && cmd.GetOps().EmptyNeutral(p.m_Obj));
+		float leadD = -1;
+		if (lead && lead.GetOwner())
+			leadD = vector.DistanceXZ(lead.GetOwner().GetOrigin(), p.m_Obj.GetOwner().GetOrigin());
+		float enrouteM = DCO_Ctx.TuneForCmd(cmd, "mtc.enroute_m", 400.0);
+		bool enroute = groupContact && !intelContact && enrouteM > 0 && leadD > p.m_Obj.GetRadius() + enrouteM;
+		if (enroute)
+		{
+			DCO_Perf.Count("tactic:mtc_contact_enroute");
+			if (!p.m_bDCOMtcEnroute)
+			{
+				p.m_bDCOMtcEnroute = true;
+				Event(string.Format("tactic_phase obj=%1 tactic=MOVEMENT_TO_CONTACT phase=contact_enroute lead_m=%2 limit_m=%3 after_s=%4 -- contact far from the objective; the lead fights through and the plan continues", p.m_Obj.GetOwner().GetName(), Math.Round(leadD), Math.Round(p.m_Obj.GetRadius() + enrouteM), Math.Round(now - p.m_fStart)));
+			}
+		}
+		bool contact = (groupContact && !enroute) || intelContact;
+		bool timedOut = now - p.m_fStart > 600.0;
+		float stallS = DCO_Ctx.TuneForCmd(cmd, "mtc.stall_s", 300.0);
+		if (stallS > 0 && leadD >= 0)
+		{
+			if (p.m_fDCOMtcBest < 0 || leadD < p.m_fDCOMtcBest - 50.0)
+			{
+				p.m_fDCOMtcBest = leadD;
+				p.m_fDCOMtcBestAt = now;
+			}
+			timedOut = now - p.m_fDCOMtcBestAt > stallS;
+		}
+		if (contact || !lead || timedOut)
 		{
 			string why = "contact";
 			if (!lead)

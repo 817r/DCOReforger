@@ -40,6 +40,24 @@ modded class AICommander_BaseComponent
 	}
 	bool DCO_GT_EnablePreemption()			{ return m_bEnablePreemption; }
 	void DCO_ST_EnablePreemption(bool v)		{ m_bEnablePreemption = v; }
+	bool DCO_GT_PhaseReverse()				{ return m_bDCOPhaseReverse; }
+	void DCO_ST_PhaseReverse(bool v)
+	{
+		if (v == m_bDCOPhaseReverse)
+			return;
+		m_bDCOPhaseReverse = v;
+		DCO_Log.Write(DCO_ELogChannel.GM, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd_phase_reverse_set cmd=%1 reverse=%2", m_sCommanderUID, DCO_Util.B01(v)));
+	}
+	bool DCO_GT_PhysCmd()					{ return m_bDCOPhysCmd; }
+	bool DCO_GT_PhysCmdAuto()				{ return m_bDCOPhysCmdAuto; }
+	void DCO_ST_PhysCmd(bool on, bool autoReplace)
+	{
+		if (on == m_bDCOPhysCmd && autoReplace == m_bDCOPhysCmdAuto)
+			return;
+		m_bDCOPhysCmd = on;
+		m_bDCOPhysCmdAuto = autoReplace;
+		DCO_Log.Write(DCO_ELogChannel.GM, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("cmd_physical_set cmd=%1 on=%2 auto_replace=%3", m_sCommanderUID, DCO_Util.B01(on), DCO_Util.B01(autoReplace)));
+	}
 	float DCO_GT_PreemptionMargin()			{ return m_fPreemptionMargin; }
 	void DCO_ST_PreemptionMargin(float v)		{ m_fPreemptionMargin = v; }
 	float DCO_GT_PreemptionCooldown()			{ return m_fPreemptionCooldown; }

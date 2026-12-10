@@ -306,7 +306,7 @@ modded class SCR_AIUpdateTargetAttackData : AITaskScripted
 					tree = FIRE_TREE_LOOK;
 					mode = "hold";
 				}
-				else if (fm >= 1 && m_bWeaponHasBurstOrAuto)
+				else if (fm >= 1 && m_bWeaponHasBurstOrAuto && !DCO_AimSave(selectedWeaponComp, targetDistance))
 				{
 					tree = FIRE_TREE_BURST;
 					mode = "burst";
@@ -319,7 +319,7 @@ modded class SCR_AIUpdateTargetAttackData : AITaskScripted
 					return DCO_Look("ctx_hold", target, visible);
 				return tree;
 			}
-			else if (targetDistance < effectiveBurstMaxDist && m_bWeaponHasBurstOrAuto)
+			else if (targetDistance < effectiveBurstMaxDist && m_bWeaponHasBurstOrAuto && !DCO_AimSave(selectedWeaponComp, targetDistance))
 				return FIRE_TREE_BURST;
 			else
 				return FIRE_TREE_SINGLE;
@@ -615,6 +615,20 @@ modded class SCR_AIUpdateTargetAttackData : AITaskScripted
 	protected BaseTarget m_DCORollTarget;
 	protected float m_fDCORollAt_ms = -1;
 	protected bool m_bDCORoll;
+	protected float m_fDCOAimSaveLogAt_ms = -30000.0;
+
+	protected bool DCO_AimSave(BaseWeaponComponent weapon, float dist)
+	{
+		if (!DCO_AmmoUtility.AimSave(m_UtilityComponent, weapon, dist))
+			return false;
+		float now = GetGame().GetWorld().GetWorldTime();
+		if (now - m_fDCOAimSaveLogAt_ms >= 30000.0 && DCO_Log.On(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO))
+		{
+			m_fDCOAimSaveLogAt_ms = now;
+			DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(m_UtilityComponent.m_OwnerEntity), string.Format("aim_save unit=%1 spare=%2 dist=%3 fire=single", DCO_Log.IdUnit(m_UtilityComponent.m_OwnerEntity), DCO_Ctx.SpareMags(m_UtilityComponent.m_OwnerEntity, weapon), Math.Round(dist)));
+		}
+		return true;
+	}
 
 	protected bool DCO_DisciplineBreak(BaseTarget target, bool visible)
 	{

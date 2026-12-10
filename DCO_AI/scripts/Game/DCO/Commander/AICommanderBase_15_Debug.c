@@ -87,9 +87,9 @@ modded class AICommander_BaseComponent
 	protected string BuildDebugBudget()
 	{
 		string head = string.Format(
-			"BUDGET (reserve policy)\nreserve floor = total %1 x %2 pct   all-in %3 (rear defenders %4)\nattack ratio >= %5 : 1",
+			"BUDGET (reserve policy)\nmanpower %1   reserve squads %2   all-in %3 (rear defenders %4)\nattack ratio >= %5 : 1",
 			GetTotalManpower(),
-			m_fReservePercent,
+			m_iReserveSquads,
 			m_bAllIn,
 			m_bAllInRearDefenders,
 			GetMinAttackRatio().ToString(-1, 1));

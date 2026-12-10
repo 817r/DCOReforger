@@ -180,6 +180,7 @@ class DCO_TeamBound
 		array<bool> mgs = {};
 		bool enemy = false;
 		vector enemyPos = vector.Zero;
+		float enemyNear = float.MAX;
 		foreach (SCR_AIGroupFireteam ft : teams)
 		{
 			bool mv;
@@ -198,7 +199,19 @@ class DCO_TeamBound
 				enemy = true;
 				if (enemyPos == vector.Zero)
 					enemyPos = ep;
+				float ed = vector.DistanceXZ(cen, ep);
+				if (ed < enemyNear)
+					enemyNear = ed;
 			}
+		}
+		float enemyM = T(group, "tb.enemy_m", 400.0);
+		int enemyLog = -1;
+		if (enemy)
+			enemyLog = Math.Round(enemyNear);
+		if (enemy && enemyM > 0 && enemyNear > enemyM)
+		{
+			enemy = false;
+			DCO_Perf.Count("tb:enemy_far");
 		}
 		if (FmEval(group, st, cents, mgs, fired, enemy, enemyPos, now))
 			return;
@@ -299,7 +312,7 @@ class DCO_TeamBound
 			Callout(teams[pick]);
 		DCO_Perf.Count("tb:turn_" + why);
 		DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, DCO_Log.IdGroup(group), string.Format("tb_turn grp=%1 team=%2 why=%3 waited_s=%4 teams=%5 enemy=%6 cover=%7",
-			DCO_Log.IdGroup(group), pick, why, waited.ToString(-1, 1), n, DCO_Util.B01(enemy), DCO_Util.B01(cover)) + string.Format(" reach=%1", reach.ToString(-1, 2)));
+			DCO_Log.IdGroup(group), pick, why, waited.ToString(-1, 1), n, DCO_Util.B01(enemy), DCO_Util.B01(cover)) + string.Format(" reach=%1 enemy_m=%2", reach.ToString(-1, 2), enemyLog));
 	}
 
 	protected static void Callout(SCR_AIGroupFireteam ft)

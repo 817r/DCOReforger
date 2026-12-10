@@ -175,6 +175,18 @@ class DCO_BattlePlanner
 		}
 		int allowed = cmd.GetAllowedTactics();
 		int band = rt.GetBand(obj);
+		if ((allowed & DCO_CommanderTactics.Bit(DCO_ETactic.MOVEMENT_TO_CONTACT)) != 0 && cmd.GetOps() && DCO_Ctx.TuneForCmd(cmd, "doc.occupy_empty", 1.0) > 0 && cmd.GetOps().EmptyNeutral(obj))
+		{
+			if (st.m_sPhase != "occupy")
+			{
+				DCO_Perf.Count("doc:occupy_empty");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), string.Format("doctrine_occupy_empty cmd=%1 obj=%2 band=%3 -- neutral objective with no enemy known; occupy without recon or staging", cmd.GetCommanderUID(), obj.GetLogName(), DCO_Doctrine.BandName(band)));
+			}
+			st.m_bReconDone = true;
+			tacticMask = DCO_CommanderTactics.Bit(DCO_ETactic.MOVEMENT_TO_CONTACT);
+			Phase(cmd, obj, "occupy", "empty_neutral", now);
+			return DCO_EDoctrineGate.MTC;
+		}
 		if (st.m_fWaitStart >= 0 && band != DCO_EForceBand.UNKNOWN)
 		{
 			DCO_ForceEval eval = rt.GetEval(obj);
@@ -267,6 +279,12 @@ class DCO_BattlePlanner
 					}
 					return WaitOrSkip(cmd, obj, d, band, st, now, "no_intel");
 				}
+			}
+			else if (reconSq && DCO_Ctx.TuneForCmd(cmd, "doc.recon_release_done", 1.0) > 0)
+			{
+				DCO_Perf.Count("doc:recon_release_done");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), string.Format("doctrine_recon_release cmd=%1 obj=%2 grp=%3 why=done band=%4 near=%5", cmd.GetCommanderUID(), obj.GetLogName(), DCO_Log.IdGroup(SCR_AIGroup.Cast(reconSq.GetOwner())), DCO_Doctrine.BandName(band), DCO_Util.B01(reconNear)));
+				cmd.TacticRelease(reconSq, obj);
 			}
 			st.m_bReconDone = true;
 		}

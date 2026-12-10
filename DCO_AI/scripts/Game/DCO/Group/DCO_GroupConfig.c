@@ -134,44 +134,7 @@ class DCO_GroupConfigComponent : ScriptComponent
 
 	int GetCapabilities()
 	{
-		if (m_fGroupCapabilities != 0)
-			return m_fGroupCapabilities;
-
-		AIGroup group = GetGroup();
-		if (!group)
-			return 0;
-
-		int caps = 0;
-		array<AIAgent> agents = {};
-		array<IEntity> weapons = {};
-		group.GetAgents(agents);
-		foreach (AIAgent agent : agents)
-		{
-			IEntity member = agent.GetControlledEntity();
-			if (!member)
-				continue;
-
-			BaseWeaponManagerComponent wm = BaseWeaponManagerComponent.Cast(member.FindComponent(BaseWeaponManagerComponent));
-			if (!wm)
-				continue;
-
-			weapons.Clear();
-			wm.GetWeaponsList(weapons);
-			foreach (IEntity weapon : weapons)
-			{
-				WeaponComponent wc = WeaponComponent.Cast(weapon.FindComponent(WeaponComponent));
-				if (!wc)
-					continue;
-
-				switch (wc.GetWeaponType())
-				{
-					case EWeaponType.WT_ROCKETLAUNCHER: caps |= DCO_EAIGroupCapabilities.ANTI_ARMOR; break;
-					case EWeaponType.WT_MACHINEGUN:     caps |= DCO_EAIGroupCapabilities.SUPPRESSING; break;
-					case EWeaponType.WT_SNIPERRIFLE:    caps |= DCO_EAIGroupCapabilities.LONG_RANGE; break;
-				}
-			}
-		}
-		return caps;
+		return m_fGroupCapabilities;
 	}
 
 	void AddUnitState(DCO_EAIGroupCapabilities state)

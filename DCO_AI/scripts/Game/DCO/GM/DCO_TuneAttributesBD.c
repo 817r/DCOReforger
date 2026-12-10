@@ -139,6 +139,13 @@ class DCO_T_CIV_CautionAttribute : DCO_TuneFloatAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_DIS_OnAttribute : DCO_TuneBoolAttribute
+{
+	override protected string Key() { return "dis.on"; }
+	override protected bool Def() { return false; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_T_CIV_HideAttribute : DCO_TuneFloatAttribute
 {
 	override protected string Key() { return "civ.hide_s"; }

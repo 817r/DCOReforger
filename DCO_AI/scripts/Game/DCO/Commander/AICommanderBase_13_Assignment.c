@@ -495,6 +495,12 @@ modded class AICommander_BaseComponent
 					continue;
 				if (!DCO_GroupJobs.Gate(this, cand, DCO_EGroupJob.RECON, "recon_priority"))
 					continue;
+				string crx = DCO_ReconExclude(cand);
+				if (!crx.IsEmpty())
+				{
+					DCO_ReconSkip(cand, crx);
+					continue;
+				}
 				float cd = vector.DistanceXZ(cand.GetOwner().GetOrigin(), obj.GetOwner().GetOrigin());
 				if (cd < bd)
 				{

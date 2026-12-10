@@ -129,7 +129,69 @@ class DCO_VehExit
 		return allowed;
 	}
 
-	static void OnLeft(IEntity ch, IEntity veh)
+	protected static string Untagged(IEntity ch, float now, string seat)
+	{
+		float deniedS = -1.0;
+		float next;
+		if (GetDenyLogAt().Find(ch, next))
+			deniedS = (now - next + 10000.0) * 0.001;
+		string beh = "-";
+		string acts = "";
+		string grpAct = "-";
+		AIControlComponent ctrl = AIControlComponent.Cast(ch.FindComponent(AIControlComponent));
+		SCR_ChimeraAIAgent ag;
+		if (ctrl)
+			ag = SCR_ChimeraAIAgent.Cast(ctrl.GetAIAgent());
+		if (ag && ag.m_UtilityComponent)
+		{
+			SCR_AIUtilityComponent u = ag.m_UtilityComponent;
+			if (u.m_CurrentBehavior)
+				beh = u.m_CurrentBehavior.ClassName();
+			array<ref AIActionBase> list = {};
+			u.GetActions(list);
+			foreach (AIActionBase a : list)
+			{
+				if (!a)
+					continue;
+				if (!acts.IsEmpty())
+					acts += "+";
+				acts += a.ClassName() + ":" + typename.EnumToString(EAIActionState, a.GetActionState());
+			}
+			AIGroup g = ag.GetParentGroup();
+			SCR_AIGroupUtilityComponent gu;
+			if (g)
+				gu = SCR_AIGroupUtilityComponent.Cast(g.FindComponent(SCR_AIGroupUtilityComponent));
+			if (gu && gu.GetCurrentAction())
+				grpAct = gu.GetCurrentAction().ClassName();
+		}
+		if (acts.IsEmpty())
+			acts = "-";
+		return string.Format(" seat=%1 denied_s=%2 beh=%3 grp_act=%4 acts=%5", seat, deniedS.ToString(-1, 1), beh, grpAct, acts);
+	}
+
+	static void OnGetInFail(SCR_AIUtilityComponent u, BaseCompartmentSlot slot, SCR_AIActionBase act)
+	{
+		if (!u || !u.m_OwnerEntity || !slot || !act)
+			return;
+		IEntity veh = slot.GetVehicle();
+		ChimeraCharacter cc = ChimeraCharacter.Cast(u.m_OwnerEntity);
+		if (!veh || !cc || !cc.GetCompartmentAccessComponent() || cc.GetCompartmentAccessComponent().IsGettingIn())
+			return;
+		if (CompartmentAccessComponent.GetVehicleIn(u.m_OwnerEntity) != veh)
+			return;
+		Note(u.m_OwnerEntity, "getin_fail");
+		DCO_Perf.Count("veh_exit:getin_fail");
+		if (!DCO_Log.On(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO))
+			return;
+		string grpAct = "-";
+		AIActionBase rel = act.GetRelatedGroupActivity();
+		if (rel)
+			grpAct = rel.ClassName();
+		DCO_Log.Write(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO, DCO_Log.IdUnit(u.m_OwnerEntity), string.Format("getin_fail unit=%1 veh=%2 seat=%3 reason=%4 grp_act=%5",
+			DCO_Log.IdUnit(u.m_OwnerEntity), DCO_Log.IdVeh(veh), Seat(u.m_OwnerEntity), typename.EnumToString(EAIActionFailReason, act.GetFailReason()), grpAct));
+	}
+
+	static void OnLeft(IEntity ch, IEntity veh, string seat = "-")
 	{
 		if (!ch || !veh || !Replication.IsServer() || !Vehicle.Cast(veh.GetRootParent()))
 			return;
@@ -143,6 +205,9 @@ class DCO_VehExit
 			cause = "dead";
 		else if (GetCauseAt().Find(ch, at) && now - at < 30000.0)
 			cause = GetCause().Get(ch);
+		string extra;
+		if (cause == "untagged" && DCO_Log.On(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO))
+			extra = Untagged(ch, now, seat);
 		GetCause().Remove(ch);
 		GetCauseAt().Remove(ch);
 		GetDenyLogAt().Remove(ch);
@@ -152,7 +217,7 @@ class DCO_VehExit
 		if (!DCO_Log.On(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO))
 			return;
 		DCO_Log.Write(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO, DCO_Log.IdUnit(ch), string.Format("veh_left unit=%1 veh=%2 cause=%3 %4",
-			DCO_Log.IdUnit(ch), DCO_Log.IdVeh(root), cause, Damage(root)));
+			DCO_Log.IdUnit(ch), DCO_Log.IdVeh(root), cause, Damage(root)) + extra);
 	}
 
 	static string Seat(IEntity ch)
@@ -217,7 +282,27 @@ modded class SCR_CompartmentAccessComponent
 	override protected void OnCompartmentLeft(IEntity targetEntity, BaseCompartmentManagerComponent manager, int mgrID, int slotID, bool move)
 	{
 		super.OnCompartmentLeft(targetEntity, manager, mgrID, slotID, move);
-		if (!move)
-			DCO_VehExit.OnLeft(GetOwner(), targetEntity);
+		if (move)
+			return;
+		string seat = "-";
+		BaseCompartmentSlot slot;
+		if (manager)
+			slot = manager.FindCompartment(slotID, mgrID);
+		if (PilotCompartmentSlot.Cast(slot))
+			seat = "driver";
+		else if (TurretCompartmentSlot.Cast(slot))
+			seat = "gunner";
+		else if (slot)
+			seat = "cargo";
+		DCO_VehExit.OnLeft(GetOwner(), targetEntity, seat);
+	}
+}
+
+modded class SCR_AIGetInVehicle
+{
+	override void OnActionFailed()
+	{
+		DCO_VehExit.OnGetInFail(m_Utility, m_CompartmentToGetIn.m_Value, this);
+		super.OnActionFailed();
 	}
 }

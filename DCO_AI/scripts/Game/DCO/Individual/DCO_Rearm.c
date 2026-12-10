@@ -2,6 +2,7 @@ class DCO_RearmState
 {
 	float m_fNextSearch_ms;
 	float m_fStationsBlockedUntil_ms;
+	float m_fNoSrcLogAt_ms = -1000000;
 	int m_iInitSpare = -1;
 	typename m_InitWell;
 	ref map<IEntity, float> m_mFailedUntil;
@@ -175,7 +176,9 @@ class DCO_Rearm
 		{
 			st.m_fNextSearch_ms = now + 120000.0;
 			DCO_Perf.Count("rearm:skip_no_room");
-			DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_no_room who=%1 spare=%2 prefab=%3", DCO_Log.IdUnit(me), spare, roomPrefab));
+			int magsAll;
+			int magsEmpty = EmptyMags(me, well, magsAll);
+			DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_no_room who=%1 spare=%2 prefab=%3 init=%4 mags=%5 empty=%6", DCO_Log.IdUnit(me), spare, roomPrefab, st.m_iInitSpare, magsAll, magsEmpty));
 			return;
 		}
 
@@ -187,6 +190,9 @@ class DCO_Rearm
 			maxDist = 60.0;
 		if (threatened || Leashed(u))
 			maxDist = 15.0;
+		float soloDist = maxDist;
+		if (maxDist > 15.0 && SquadLow(u))
+			maxDist = 120.0;
 		float vehMax = 60.0;
 		if (threatened || Leashed(u))
 			vehMax = 15.0;
@@ -210,9 +216,19 @@ class DCO_Rearm
 		if (!src)
 		{
 			DCO_Perf.Count("rearm:no_source");
-			if (DCO_Log.On(DCO_ELogChannel.UNIT, DCO_ELogLevel.DEBUG))
-				DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.DEBUG, DCO_Log.IdUnit(me), string.Format("rearm_no_source who=%1 spare=%2 max_dist=%3 corpses=%4 stations=%5 rej=%6", DCO_Log.IdUnit(me), spare, maxDist, CountOf(s_aCorpses), CountOf(s_aStations), s_sLastRej));
+			if (now - st.m_fNoSrcLogAt_ms >= 120000.0)
+			{
+				st.m_fNoSrcLogAt_ms = now;
+				DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_no_source who=%1 spare=%2 init=%3 max_dist=%4 corpses=%5 stations=%6 rej=%7", DCO_Log.IdUnit(me), spare, st.m_iInitSpare, maxDist, CountOf(s_aCorpses), CountOf(s_aStations), s_sLastRej));
+			}
 			return;
+		}
+
+		float srcDist = vector.DistanceXZ(me.GetOrigin(), src.GetOrigin());
+		if (maxDist > soloDist && srcDist > soloDist)
+		{
+			DCO_Perf.Count("rearm:squad_range");
+			DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_squad who=%1 dist=%2 solo_max=%3 spare=%4", DCO_Log.IdUnit(me), Math.Round(srcDist), soloDist, spare));
 		}
 
 		if (!station && !Vehicle.Cast(src))
@@ -220,6 +236,73 @@ class DCO_Rearm
 		DCO_AIRearmBehavior rb = new DCO_AIRearmBehavior(u, null, src, station, well, spare);
 		rb.DCO_SetState(st);
 		u.AddAction(rb);
+		if (station)
+			TryBearer(u, me, src, well, roomPrefab);
+	}
+
+	static int EmptyMags(IEntity me, typename well, out int all)
+	{
+		all = 0;
+		SCR_InventoryStorageManagerComponent inv = SCR_InventoryStorageManagerComponent.Cast(me.FindComponent(SCR_InventoryStorageManagerComponent));
+		if (!inv)
+			return 0;
+		array<IEntity> items = {};
+		array<typename> comps = {};
+		comps.Insert(MagazineComponent);
+		inv.FindItemsWithComponents(items, comps);
+		all = items.Count();
+		int empty;
+		foreach (IEntity it : items)
+		{
+			MagazineComponent mag = MagazineComponent.Cast(it.FindComponent(MagazineComponent));
+			if (mag && mag.GetMagazineWell() && mag.GetMagazineWell().Type() == well && mag.GetAmmoCount() <= 0)
+				empty++;
+		}
+		return empty;
+	}
+
+	protected static bool SquadLow(SCR_AIUtilityComponent u)
+	{
+		AIAgent agent = u.GetAIAgent();
+		if (!agent || !agent.GetParentGroup())
+			return false;
+		DCO_GroupUtilityComponent g = DCO_GroupUtilityComponent.Cast(agent.GetParentGroup().FindComponent(DCO_GroupUtilityComponent));
+		return g && g.m_bDCOLowAmmo && !g.HasState(DCO_EGroupState.IN_CONTACT);
+	}
+
+	protected static void TryBearer(SCR_AIUtilityComponent u, ChimeraCharacter me, IEntity station, typename well, ResourceName prefab)
+	{
+		BaseWeaponManagerComponent wm = BaseWeaponManagerComponent.Cast(me.FindComponent(BaseWeaponManagerComponent));
+		if (!wm || !wm.GetCurrentWeapon() || wm.GetCurrentWeapon().GetWeaponType() != EWeaponType.WT_MACHINEGUN)
+			return;
+		AIAgent agent = u.GetAIAgent();
+		if (!agent || !agent.GetParentGroup() || GroupInContact(u) || Tasked(u))
+			return;
+		array<AIAgent> agents = {};
+		agent.GetParentGroup().GetAgents(agents);
+		AIAgent leader = agent.GetParentGroup().GetLeaderAgent();
+		foreach (AIAgent a : agents)
+		{
+			if (!a || a == agent || a == leader)
+				continue;
+			ChimeraCharacter e = ChimeraCharacter.Cast(a.GetControlledEntity());
+			if (!e || !DCO_Util.IsAlive(e) || e.IsInVehicle() || vector.DistanceXZ(e.GetOrigin(), me.GetOrigin()) > 20.0)
+				continue;
+			SCR_AIUtilityComponent eu = SCR_AIUtilityComponent.Cast(a.FindComponent(SCR_AIUtilityComponent));
+			if (!eu || eu.FindActionOfType(DCO_AIRearmBehavior) || !DCO_GlobalAIComponent.BehaviorOnFor(e, DCO_EBehavior.REARM))
+				continue;
+			if (eu.m_ThreatSystem && eu.m_ThreatSystem.GetState() == EAIThreatState.THREATENED)
+				continue;
+			SCR_InventoryStorageManagerComponent inv = SCR_InventoryStorageManagerComponent.Cast(e.FindComponent(SCR_InventoryStorageManagerComponent));
+			if (!inv || DCO_WeaponPickup.MagsFor(e, well) > 0 || !inv.FindStorageForResource(prefab, EStoragePurpose.PURPOSE_DEPOSIT))
+				continue;
+			DCO_AIRearmBehavior rb = new DCO_AIRearmBehavior(eu, null, station, true, well, 1);
+			rb.DCO_SetCarry(prefab);
+			eu.AddAction(rb);
+			DCO_Perf.Count("rearm:carry_start");
+			DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(e), string.Format("rearm_carry_start who=%1 for=%2 prefab=%3 dist=%4", DCO_Log.IdUnit(e), DCO_Log.IdUnit(me), prefab, Math.Round(vector.DistanceXZ(e.GetOrigin(), station.GetOrigin()))));
+			return;
+		}
 	}
 
 	protected static ref map<IEntity, float> s_mShareUntil;
@@ -307,7 +390,17 @@ class DCO_Rearm
 			SCR_AICombatComponent dc = SCR_AICombatComponent.Cast(e.FindComponent(SCR_AICombatComponent));
 			typename dw;
 			int ds = SpareMags(dc, e, dw);
-			if (dw != well || ds < 3 || ds <= donorSpare || ShareBlocked(e, now))
+			if (dw != well)
+			{
+				int carried = DCO_WeaponPickup.MagsFor(e, well);
+				if (carried > 0 && !ShareBlocked(e, now))
+				{
+					donorSpare = carried;
+					return e;
+				}
+				continue;
+			}
+			if (ds < 3 || ds <= donorSpare || ShareBlocked(e, now))
 				continue;
 			donor = e;
 			donorSpare = ds;
@@ -700,6 +793,17 @@ class DCO_AIRearmBehavior : DCO_TakeBehavior
 	protected int m_iDCOEmpty;
 	protected int m_iDCONoStorage;
 	protected int m_iDCOMoveRefused;
+	protected vector m_vDCOStallPos;
+	protected float m_fDCOStallAt_ms;
+	protected bool m_bDCOStallReach;
+	protected bool m_bDCOCarry;
+	protected ResourceName m_sDCOCarry;
+
+	void DCO_SetCarry(ResourceName prefab)
+	{
+		m_bDCOCarry = true;
+		m_sDCOCarry = prefab;
+	}
 
 	protected bool DCO_MoveDone()
 	{
@@ -737,8 +841,15 @@ class DCO_AIRearmBehavior : DCO_TakeBehavior
 		string threat = "-";
 		if (utility.m_ThreatSystem)
 			threat = typename.EnumToString(EAIThreatState, utility.m_ThreatSystem.GetState());
-		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_start who=%1 src=%2 dist=%3 spare=%4 prio=%5 threat=%6",
-			DCO_Log.IdUnit(me), DCO_SrcName(), Math.Round(vector.DistanceXZ(utility.GetOrigin(), source.GetOrigin())), spare, m_fDCOPrio, threat));
+		string ent = "-";
+		EntityPrefabData pd = source.GetPrefabData();
+		if (pd)
+			ent = FilePath.StripExtension(FilePath.StripPath(pd.GetPrefabName()));
+		int init = -1;
+		if (utility.m_CombatComponent)
+			init = utility.m_CombatComponent.DCO_RearmInit(well);
+		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_start who=%1 src=%2 dist=%3 spare=%4 prio=%5 threat=%6 ent=%7 ent_pos=%8 dy=%9",
+			DCO_Log.IdUnit(me), DCO_SrcName(), Math.Round(vector.DistanceXZ(utility.GetOrigin(), source.GetOrigin())), spare, m_fDCOPrio, threat, ent, DCO_Util.XZ(source.GetOrigin()), Math.Round(utility.GetOrigin()[1] - source.GetOrigin()[1])) + " init=" + init.ToString());
 	}
 
 	protected string DCO_SrcName()
@@ -797,12 +908,12 @@ class DCO_AIRearmBehavior : DCO_TakeBehavior
 		}
 		typename w;
 		int spare = DCO_Rearm.SpareMags(m_Utility.m_CombatComponent, me, w);
-		if (spare >= 3)
+		if (!m_bDCOCarry && spare >= 3)
 		{
 			DCO_Finish("enough", true);
 			return 0;
 		}
-		if (DCO_EndRel())
+		if (!m_bDCOCarry && DCO_EndRel())
 		{
 			int init = m_Utility.m_CombatComponent.DCO_RearmInit(w);
 			if (init > 0 && spare >= init)
@@ -819,7 +930,29 @@ class DCO_AIRearmBehavior : DCO_TakeBehavior
 		}
 		float d = vector.DistanceXZ(me.GetOrigin(), m_DCOSource.GetOrigin());
 		m_fDCOPrio = DCO_EvalPrio(spare, d, DCO_Threatened(m_Utility));
-		if (m_fDCOPrio > 0 && d > 3.0 && DCO_MoveDone())
+		bool moving = m_DCOMove && m_DCOMove.GetActionState() == EAIActionState.RUNNING;
+		if (!moving || vector.DistanceXZ(me.GetOrigin(), m_vDCOStallPos) > 1.0)
+		{
+			m_vDCOStallPos = me.GetOrigin();
+			m_fDCOStallAt_ms = now;
+		}
+		else if (now - m_fDCOStallAt_ms > 15000.0)
+		{
+			bool reach = m_bDCOStation && d <= 10.0;
+			string act = "unreachable";
+			if (reach)
+				act = "reach";
+			DCO_Perf.Count("rearm:stall_" + act);
+			DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_stall who=%1 src=%2 d=%3 dy=%4 held_s=%5 action=%6", DCO_Log.IdUnit(me), DCO_SrcName(), d.ToString(-1, 1), Math.Round(me.GetOrigin()[1] - m_DCOSource.GetOrigin()[1]), Math.Round((now - m_fDCOStallAt_ms) * 0.001), act));
+			if (!reach)
+			{
+				DCO_Finish("unreachable", false);
+				return 0;
+			}
+			m_bDCOStallReach = true;
+			m_DCOMove.Complete();
+		}
+		if (!m_bDCOStallReach && m_fDCOPrio > 0 && d > 3.0 && DCO_MoveDone())
 		{
 			if (m_iDCORemoves >= 3)
 			{
@@ -852,7 +985,10 @@ class DCO_AIRearmBehavior : DCO_TakeBehavior
 		IEntity me = m_Utility.m_OwnerEntity;
 		if (!me || !m_DCOSource)
 			return 0;
-		if (vector.DistanceXZ(me.GetOrigin(), m_DCOSource.GetOrigin()) > 3.0)
+		float reach = 3.0;
+		if (m_bDCOStallReach)
+			reach = 10.0;
+		if (vector.DistanceXZ(me.GetOrigin(), m_DCOSource.GetOrigin()) > reach)
 		{
 			if (m_iDCOTaken > 0)
 				DCO_Perf.Count("rearm:keep_taken");
@@ -865,6 +1001,25 @@ class DCO_AIRearmBehavior : DCO_TakeBehavior
 		{
 			m_sDCOResult = "no_inventory";
 			return 0;
+		}
+
+		if (m_bDCOCarry)
+		{
+			int carried;
+			while (carried < 2)
+			{
+				BaseInventoryStorageComponent cs = myInv.FindStorageForResource(m_sDCOCarry, EStoragePurpose.PURPOSE_DEPOSIT);
+				if (!cs || !DCO_LogiSupply.PayMag(me, m_sDCOCarry, m_DCOSource) || !myInv.TrySpawnPrefabToStorage(m_sDCOCarry, cs, -1, EStoragePurpose.PURPOSE_DEPOSIT))
+					break;
+				carried++;
+			}
+			DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("rearm_carry who=%1 prefab=%2 spawned=%3", DCO_Log.IdUnit(me), m_sDCOCarry, carried));
+			m_iDCOTaken = carried;
+			m_iDCORounds = -1;
+			m_sDCOResult = "no_carry";
+			if (carried > 0)
+				m_sDCOResult = "taken";
+			return carried;
 		}
 
 		if (m_bDCOStation)

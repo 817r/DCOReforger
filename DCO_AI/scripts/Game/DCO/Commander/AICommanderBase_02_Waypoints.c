@@ -365,7 +365,7 @@ modded class AICommander_BaseComponent
 	    Math3D.MatrixIdentity4(params.Transform);
 	    params.Transform[3] = pos;
 
-		SCR_AIWaypoint wp = SCR_AIWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+		SCR_AIWaypoint wp = SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params));
 		if (!wp)
 			return null;
 
@@ -415,7 +415,7 @@ modded class AICommander_BaseComponent
 	    Math3D.MatrixIdentity4(params.Transform);
 	    params.Transform[3] = pos;
 
-	    return SCR_AIWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+	    return SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params));
 	}
 
 	vector DCO_SuppressAimPos(vector pos)
@@ -461,7 +461,7 @@ modded class AICommander_BaseComponent
 	    Math3D.MatrixIdentity4(params.Transform);
 	    params.Transform[3] = pos;
 
-	    return SCR_AIWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+	    return SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params));
 	}
 
 	SCR_AIWaypoint SpawnDefendWP(vector pos)
@@ -479,7 +479,7 @@ modded class AICommander_BaseComponent
 		Math3D.MatrixIdentity4(params.Transform);
 		params.Transform[3] = pos;
 
-		return SCR_AIWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+		return SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params));
 	}
 
 	ResourceName GetGarrisonWaypointPrefab()
@@ -540,7 +540,7 @@ modded class AICommander_BaseComponent
 		Math3D.MatrixIdentity4(params.Transform);
 		params.Transform[3] = pos;
 
-		SCR_AIWaypoint wp = SCR_AIWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+		SCR_AIWaypoint wp = SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params));
 		if (wp)
 			wp.SetCompletionRadius(m_fGetInWpRadius);
 		return wp;
@@ -561,6 +561,6 @@ modded class AICommander_BaseComponent
 		Math3D.MatrixIdentity4(params.Transform);
 		params.Transform[3] = pos;
 
-		return SCR_AIWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+		return SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params));
 	}
 }

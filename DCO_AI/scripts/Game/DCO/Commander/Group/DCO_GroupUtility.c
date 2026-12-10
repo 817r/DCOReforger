@@ -1483,7 +1483,7 @@ class DCO_GroupUtilityComponent : ScriptComponent
 		params.TransformMode = ETransformMode.WORLD;
 		Math3D.MatrixIdentity4(params.Transform);
 		params.Transform[3] = m_OwnedVehicle.GetOrigin();
-		SCR_BoardingEntityWaypoint board = SCR_BoardingEntityWaypoint.Cast(GetGame().SpawnEntityPrefab(res, null, params));
+		SCR_BoardingEntityWaypoint board = SCR_BoardingEntityWaypoint.Cast(SCR_AIWaypoint.DCO_Own(GetGame().SpawnEntityPrefab(res, null, params)));
 		if (!board)
 			return false;
 		board.SetCompletionRadius(25);
@@ -1576,6 +1576,17 @@ class DCO_GroupUtilityComponent : ScriptComponent
 				act = m_UtilityComp.GetCurrentAction().ClassName();
 			DCO_Perf.Count("task_change_plan_group");
 			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("task_change grp=%1 from=%2 to=%3 obj=%4 by=%5 activity=%6", GetOwner().GetName(), typename.EnumToString(DCO_EGroupTask, m_Task.m_eType), typename.EnumToString(DCO_EGroupTask, task), objName, DCO_TaskByText(by), act));
+		}
+
+		if (task != m_Task.m_eType && myCommander && !IsPlayerGroup() && !by.StartsWith("wp_"))
+		{
+			int need = DCO_GroupJobs.OfTask(task);
+			if (need != 0 && !DCO_GroupJobs.Allows(this, need | DCO_EGroupJob.RESERVE))
+			{
+				DCO_Perf.Count("grpjob:leak");
+				if (DCO_GroupJobs.LogDue(GetOwner().GetName() + "|leak", 60.0))
+					DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.WARN, "-", string.Format("cmd_flag_leak grp=%1 task=%2 by=%3 allowed=%4 preset=%5 (task outside Allowed Tasks, not blocked)", GetOwner().GetName(), typename.EnumToString(DCO_EGroupTask, task), DCO_TaskByText(by), m_iDCOAllowedJobs, DCO_GroupJobs.PresetName(m_iDCOAllowedJobs)));
+			}
 		}
 
 		if (task != m_Task.m_eType)
@@ -1937,6 +1948,7 @@ class DCO_GroupUtilityComponent : ScriptComponent
 
 	bool m_bDCOLowAmmo;
 	protected float m_fDCOLowAmmoAt_s = -1000;
+	protected float m_fDCOLowSeenAt_s = -1000;
 
 	void DCO_LowAmmoTick()
 	{
@@ -1965,6 +1977,13 @@ class DCO_GroupUtilityComponent : ScriptComponent
 				low++;
 		}
 		bool lowNow = total > 0 && low * 2 >= total;
+		if (lowNow)
+			m_fDCOLowSeenAt_s = now;
+		else if (m_bDCOLowAmmo && now - m_fDCOLowSeenAt_s < 60.0)
+		{
+			DCO_Perf.Count("grp:low_ammo_hold");
+			return;
+		}
 		if (lowNow == m_bDCOLowAmmo)
 			return;
 		m_bDCOLowAmmo = lowNow;
@@ -1986,9 +2005,22 @@ class DCO_GroupUtilityComponent : ScriptComponent
 		DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, "-", string.Format("peak_reset grp=%1 from=%2 to=%3 why=%4", GetOwner().GetName(), from, to, why));
 	}
 
+	bool m_bDCOCommandGroup;
+	bool m_bDCOReserve;
+	bool m_bDCODefOk;
+	bool m_bDCOImmobile;
+	vector m_vDCOImmobileAt;
+
+	void DCO_SetImmobile(vector at)
+	{
+		m_bDCOImmobile = true;
+		m_vDCOImmobileAt = at;
+		DCO_Perf.Count("straggler:immobile_set");
+	}
+
 	bool IsAvailableReserve()
 	{
-		if (m_bInTransport)
+		if (m_bInTransport || m_bDCOCommandGroup)
 			return false;
 		if (m_fDCOHoldUntil > 0 && DCO_Util.NowS() < m_fDCOHoldUntil)
 			return false;
@@ -2033,7 +2065,16 @@ class DCO_GroupUtilityComponent : ScriptComponent
 	bool IsMedicTeam()	{ RefreshCapability(); return m_bMedicTeam; }
 	protected bool m_bMedicTeam;
 	protected bool m_bMedicLogged;
+	protected int m_iDCOHeavyTeam;
+	int DCO_HeavyTeam()	{ RefreshCapability(); return m_iDCOHeavyTeam; }
 	bool HasRadio()		{ RefreshCapability(); return m_bHasRadio; }
+	protected int m_iDCOProfileCaps;
+	protected string m_sDCOProfileSig;
+	int DCO_ProfileCaps()	{ RefreshCapability(); return m_iDCOProfileCaps; }
+	protected int m_iDCOGpmg;
+	protected int m_iDCOMarksmen;
+	int DCO_ProfileGpmg()	{ RefreshCapability(); return m_iDCOGpmg; }
+	int DCO_ProfileMarksmen()	{ RefreshCapability(); return m_iDCOMarksmen; }
 
 	protected void RefreshCapability()
 	{
@@ -2092,6 +2133,9 @@ class DCO_GroupUtilityComponent : ScriptComponent
 
 		m_iUnitRoles = 0;
 		m_bHasRadio = false;
+		m_iDCOProfileCaps = 0;
+		m_iDCOGpmg = 0;
+		m_iDCOMarksmen = 0;
 		if (!m_Group)
 			return;
 
@@ -2100,6 +2144,15 @@ class DCO_GroupUtilityComponent : ScriptComponent
 		m_iPeakStrength = Math.Max(m_iPeakStrength, agents.Count());
 		int livingCount = 0;
 		int medicCount = 0;
+		int mgCount = 0;
+		int atCount = 0;
+		int lmgCount = 0;
+		int marksmanCount = 0;
+		int uglCount = 0;
+		int leaderOk = 0;
+		int atReady = 0;
+		int mgReady = 0;
+		int gpmgReady = 0;
 		foreach (AIAgent a : agents)
 		{
 			SCR_ChimeraAIAgent ca = SCR_ChimeraAIAgent.Cast(a);
@@ -2107,10 +2160,35 @@ class DCO_GroupUtilityComponent : ScriptComponent
 			{
 				SCR_AIInfoComponent info = ca.m_InfoComponent;
 				livingCount++;
+				int soldierRoles = DCO_Roles.Get(ca.m_UtilityComponent);
+				if (soldierRoles & 4)
+					marksmanCount++;
+				if (soldierRoles & 8)
+					uglCount++;
+				if (soldierRoles & 64)
+					lmgCount++;
+				if (soldierRoles & 32)
+					leaderOk = 1;
 				if (info.HasRole(EUnitRole.AT_SPECIALIST))
-					m_iUnitRoles |= EUnitRole.AT_SPECIALIST;
+				{
+					atCount++;
+					if ((soldierRoles & 2) == 0 || (soldierRoles & 128))
+					{
+						m_iUnitRoles |= EUnitRole.AT_SPECIALIST;
+						atReady++;
+					}
+				}
 				if (info.HasRole(EUnitRole.MACHINEGUNNER))
-					m_iUnitRoles |= EUnitRole.MACHINEGUNNER;
+				{
+					mgCount++;
+					if ((soldierRoles & 1) == 0 || (soldierRoles & 256))
+					{
+						m_iUnitRoles |= EUnitRole.MACHINEGUNNER;
+						mgReady++;
+						if ((soldierRoles & 64) == 0)
+							gpmgReady++;
+					}
+				}
 				if (info.HasRole(EUnitRole.MEDIC) && DCO_Util.IsRealMedic(a.GetControlledEntity()))
 				{
 					m_iUnitRoles |= EUnitRole.MEDIC;
@@ -2131,6 +2209,45 @@ class DCO_GroupUtilityComponent : ScriptComponent
 		{
 			m_bMedicLogged = true;
 			DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, "-", string.Format("capability_medic grp=%1 medics=%2 units=%3 vehicle_crew=%4 result=%5", GetOwner().GetName(), medicCount, livingCount, vehicleCrew, m_bMedicTeam));
+		}
+
+		int heavy = 0;
+		if (!vehicleCrew && livingCount > 0)
+		{
+			if (mgReady * 2 >= livingCount)
+				heavy = 1;
+			else if (atReady * 2 >= livingCount)
+				heavy = 2;
+		}
+		if (heavy != m_iDCOHeavyTeam)
+		{
+			m_iDCOHeavyTeam = heavy;
+			DCO_Perf.Count("grp:heavy_team");
+			DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, "-", string.Format("capability_heavy_team grp=%1 mg=%2 at=%3 units=%4 result=%5", GetOwner().GetName(), mgReady, atReady, livingCount, heavy));
+		}
+
+		if (atReady > 0)
+			m_iDCOProfileCaps |= DCO_EAIGroupCapabilities.ANTI_ARMOR;
+		if (mgReady > 0)
+			m_iDCOProfileCaps |= DCO_EAIGroupCapabilities.SUPPRESSING;
+		if (marksmanCount > 0)
+			m_iDCOProfileCaps |= DCO_EAIGroupCapabilities.LONG_RANGE;
+		int leadLevel = DCO_Leadership.OfLeader(m_Group);
+		if (leaderOk > 0 && leadLevel >= DCO_ELeadership.GOOD)
+			m_iDCOProfileCaps |= DCO_EAIGroupCapabilities.LEADING;
+		if (!vehicleCrew && livingCount >= 2 && livingCount <= 4 && mgReady == 0 && atReady == 0)
+			m_iDCOProfileCaps |= DCO_EAIGroupCapabilities.COVERT;
+		m_iDCOGpmg = gpmgReady;
+		m_iDCOMarksmen = marksmanCount;
+		if (myCommander)
+		{
+			string profile = string.Format("type=%1 men=%2 peak=%3 mg=%4 lmg=%5 at=%6 marksman=%7 ugl=%8 medic=%9", typename.EnumToString(DCO_EGroupCapability, m_eCapability), livingCount, m_iPeakStrength, mgCount, lmgCount, atCount, marksmanCount, uglCount, medicCount) + string.Format(" radio=%1 leader=%2 heavy=%3 medic_team=%4 mg_ready=%5 at_ready=%6 gpmg=%7 caps=%8 lead=%9", DCO_Util.B01(m_bHasRadio), leaderOk, heavy, DCO_Util.B01(m_bMedicTeam), mgReady, atReady, gpmgReady, m_iDCOProfileCaps, DCO_Leadership.Name(leadLevel));
+			if (profile != m_sDCOProfileSig)
+			{
+				m_sDCOProfileSig = profile;
+				DCO_Perf.Count("grp:profile");
+				DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, "-", "squad_profile grp=" + DCO_Log.IdGroup(m_Group) + " " + profile);
+			}
 		}
 
 		PublishRoleInfo();
@@ -2488,6 +2605,8 @@ class DCO_GroupUtilityComponent : ScriptComponent
 	override void OnDelete(IEntity owner)
 	{
 		GetGame().GetCallqueue().Remove(DCO_FormationTick);
+		if (myCommander && Replication.IsServer() && !DCO_Util.Teardown("squad_lost"))
+			myCommander.ReleaseGroup(this, true);
 		super.OnDelete(owner);
 	}
 
@@ -3069,7 +3188,15 @@ class DCO_GroupUtilityComponent : ScriptComponent
 			}
 			return false;
 		}
-		return m_bIsProcessedByCommander && !IsHeldByGM() && !IsIdleIgnoringCommander() && !IsConfused();
+		if (m_bDCOImmobile)
+		{
+			if (!GetOwner() || vector.DistanceXZ(GetOwner().GetOrigin(), m_vDCOImmobileAt) < 10.0)
+				return false;
+			m_bDCOImmobile = false;
+			DCO_Perf.Count("straggler:immobile_clear");
+			DCO_Log.Write(DCO_ELogChannel.SQUAD, DCO_ELogLevel.INFO, "-", string.Format("straggler_immobile grp=%1 state=clear -- split-off squad moved 10 m, orders allowed again", DCO_Log.IdGroup(AIGroup.Cast(GetOwner()))));
+		}
+		return m_bIsProcessedByCommander && !m_bDCOCommandGroup && !IsHeldByGM() && !IsIdleIgnoringCommander() && !IsConfused();
 	}
 
 	protected bool IsIdleIgnoringCommander()

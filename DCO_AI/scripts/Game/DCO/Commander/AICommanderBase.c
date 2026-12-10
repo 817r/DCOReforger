@@ -281,6 +281,18 @@ class AICommander_BaseComponent : ScriptComponent
 	[Attribute("0", UIWidgets.CheckBox, "Start paused: the commander makes no new decisions until a script, the modder API or the Game Master starts it. Running operations are not stopped.", category: "Commander 02. Timing")]
 	protected bool m_bDCOPaused;
 
+	[Attribute("0", UIWidgets.CheckBox, "Physical commander: this commander only works while its officer is alive. The officer is the leader of its command group. Without an officer the commander makes no new decisions.", category: "Commander 02. Timing")]
+	protected bool m_bDCOPhysCmd;
+
+	[Attribute("1", UIWidgets.CheckBox, "With Physical Commander: a new command group is appointed automatically when there is none or the officer was killed. Off = only the Game Master appoints one (Command Group on a squad).", category: "Commander 02. Timing")]
+	protected bool m_bDCOPhysCmdAuto;
+
+	DCO_GroupUtilityComponent m_DCOCmdGroup;
+	IEntity m_DCOCmdLeader;
+	protected bool m_bDCOCmdDead;
+	protected float m_fDCOCmdDeadAt = -1;
+	protected ref array<DCO_GroupUtilityComponent> m_aDCOEscort = {};
+
 	[Attribute("120.0", UIWidgets.EditBox, "Cooldown (s) before the stalemate response can trigger again per objective.", category: "Commander 02. Timing")]
 	protected float m_fStalemateResponseCooldown;
 
@@ -398,8 +410,15 @@ class AICommander_BaseComponent : ScriptComponent
 	[Attribute("50.0", UIWidgets.EditBox, "Radius Close To Commander", category: "Commander 08. Defend & Garrison")]
 	protected float m_fBaseRadius;
 
-	[Attribute("20", UIWidgets.Slider, "Reserve policy: percent of forces always kept in reserve (not committed to attack, recon or flank). Also sets the share of idle groups that defend in BALANCED mode. 0 = no reserve.", params: "0 50 1", category: "Commander 12. Reserve & Reinforcement")]
+	[Attribute("20", UIWidgets.Slider, "Legacy reserve policy in percent. Only read to convert old missions: a value other than 20 is converted once to Reserve Squads (percent / 10).", params: "0 50 1", category: "Commander 12. Reserve & Reinforcement")]
 	protected float m_fReservePercent;
+
+	[Attribute("2", UIWidgets.Slider, "Reserve policy: number of squads the commander keeps as its reserve. Reserve squads take defensive, patrol and special missions and are not used for attacks. All other squads attack first and take defensive work only when the attack slots are full. 0 = no reserve.", params: "0 10 1", category: "Commander 12. Reserve & Reinforcement")]
+	protected int m_iReserveSquads;
+
+	protected ref array<DCO_GroupUtilityComponent> m_aDCOReserve = {};
+	protected bool m_bDCOReserveMigrated;
+	protected bool m_bDCOReserveOnly;
 
 	[Attribute("0", UIWidgets.CheckBox, "All-in: commit ALL forces to the attack, with no reserve and no defend share in BALANCED. Defenders of an objective under attack are still reinforced.", category: "Commander 12. Reserve & Reinforcement")]
 	protected bool m_bAllIn;
@@ -594,7 +613,7 @@ class AICommander_BaseComponent : ScriptComponent
 	bool DCO_PhaseSkip(CMD_AICommanderObjectiveComponent obj, string path)
 	{
 		string why;
-		if (!obj || DCO_ObjPhase.ActiveFor(obj, m_sFactionKey, why))
+		if (!obj || DCO_ObjPhase.ActiveFor(obj, m_sFactionKey, why, m_bDCOPhaseReverse))
 			return false;
 		if (DCO_RoleOnce(obj.GetLogName() + "|phase|" + why, 300.0))
 		{
@@ -630,6 +649,15 @@ class AICommander_BaseComponent : ScriptComponent
 
 	bool DCO_RoleBlocksAttack(CMD_AICommanderObjectiveComponent obj, string path)
 	{
+		if (obj && path != "focus" && DCO_PlayerComms.EmptyServerMode() > 0)
+		{
+			if (DCO_RoleOnce(obj.GetLogName() + "|empty|" + path, 300.0))
+			{
+				DCO_Perf.Count("obj_role:block_empty_server");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("obj_role_block cmd=%1 obj=%2 role=empty_server path=%3", m_sCommanderUID, obj.GetLogName(), path));
+			}
+			return true;
+		}
 		if (DCO_Role(obj) != 2 || obj.CheckIsItLost(m_sFactionKey))
 			return false;
 		if (DCO_RoleOnce(obj.GetLogName() + "|role|" + path))
@@ -849,8 +877,14 @@ class AICommander_BaseComponent : ScriptComponent
 		}
 		return true;
 	}
-	float GetReservePercent()				{ return m_fReservePercent; }
-	void SetReservePercent(float value)		{ m_fReservePercent = Math.Clamp(value, 0, 50); }
+	float DCO_GetReserveSquads()			{ return m_iReserveSquads; }
+	void DCO_SetReserveSquads(float value)
+	{
+		m_bDCOReserveMigrated = true;
+		m_iReserveSquads = Math.Clamp(Math.Round(value), 0, 10);
+		DCO_Log.Write(DCO_ELogChannel.GM, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("reserve_policy_set cmd=%1 squads=%2 src=gm", m_sCommanderUID, m_iReserveSquads));
+	}
+	bool DCO_ReserveOnly()					{ return m_bDCOReserveOnly; }
 	bool IsAllIn()							{ return m_bAllIn; }
 	void SetAllIn(bool value)				{ m_bAllIn = value; }
 	bool IsAllInRearDefenders()				{ return m_bAllInRearDefenders; }
@@ -1098,6 +1132,9 @@ class AICommander_BaseComponent : ScriptComponent
 
 	[Attribute("1", UIWidgets.CheckBox, desc: "Allow taking groups that are busy with another task if that task is less important? If false, the commander only pulls idle or reserve groups.", category: "Commander 12. Reserve & Reinforcement")]
 	protected bool m_bEnablePreemption;
+
+	[Attribute("0", UIWidgets.CheckBox, desc: "Reverse the objective phase order for this commander: the highest phase is always active and phase N opens once this side holds every objective of a higher phase. Use it for the side that starts at the far end of a phased front.", category: "Commander 04. Attack")]
+	protected bool m_bDCOPhaseReverse;
 
 	[Attribute("1.3", UIWidgets.EditBox, "How many times more valuable a new objective must be than the group's current task before the group may be taken. 1.0 = take whenever higher (groups flip back and forth). Raise if groups look inconsistent.", category: "Commander 12. Reserve & Reinforcement")]
 	protected float m_fPreemptionMargin;
@@ -1390,6 +1427,7 @@ class AICommander_BaseComponent : ScriptComponent
 	bool DCO_PlayersAcceptAtStart()		{ return m_bDCOPlayersAcceptAtStart; }
 	void DCO_SetPlayersAcceptAtStart(bool b)	{ m_bDCOPlayersAcceptAtStart = b; }
 	bool DCO_IsPaused()					{ return m_bDCOPaused; }
+	bool DCO_CmdDead()					{ return m_bDCOPhysCmd && (m_bDCOCmdDead || !m_DCOCmdGroup); }
 	void DCO_SetPaused(bool paused, string by = "script")
 	{
 		if (paused == m_bDCOPaused)
@@ -1405,7 +1443,7 @@ class AICommander_BaseComponent : ScriptComponent
 	}
 	void DCO_WakeThink(string why)
 	{
-		if (m_bDCOPaused || !m_bDCOWakeArmed)
+		if (m_bDCOPaused || !m_bDCOWakeArmed || DCO_PlayerComms.EmptyServerMode() == 2)
 			return;
 		float gap = DCO_Ctx.TuneForCmd(this, "cmd.wake_gap_s", 30.0);
 		if (gap <= 0)

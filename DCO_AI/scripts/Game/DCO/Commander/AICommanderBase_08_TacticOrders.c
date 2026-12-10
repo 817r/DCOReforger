@@ -9,6 +9,8 @@ modded class AICommander_BaseComponent
 	{
 		if (!g || !obj)
 			return false;
+		if ((task == DCO_EGroupTask.ATTACK || task == DCO_EGroupTask.FLANK || task == DCO_EGroupTask.SUPPORT_BY_FIRE) && !obj.IsCapturedBy(m_sFactionKey) && DCO_ReserveBlocksAttack(g, "commit"))
+			return false;
 		if (!DCO_OrderAllowed(g, "commit"))
 			return false;
 
@@ -76,11 +78,15 @@ modded class AICommander_BaseComponent
 			TacticAppendMove(g, pos, worldTime);
 	}
 
-	void TacticAssault(DCO_GroupUtilityComponent g, CMD_AICommanderObjectiveComponent obj, float worldTime)
+	void TacticAssault(DCO_GroupUtilityComponent g, CMD_AICommanderObjectiveComponent obj, float worldTime, int job = 129)
 	{
 		if (!g || !obj || g.IsInTransport())
 			return;
+		if (DCO_ReserveBlocksAttack(g, "assault"))
+			return;
 		if (!DCO_OrderAllowed(g, "assault"))
+			return;
+		if (!g.IsPlayerGroup() && !DCO_GroupJobs.Gate(this, g, job, "assault"))
 			return;
 
 		bool heldSlot = g.GetGroupObjective() == obj && TaskCountsSlot(g.GetTask());

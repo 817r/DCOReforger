@@ -678,3 +678,16 @@ class DCO_SpawnerVehiclesAttribute : DCO_SpawnerPresetAttribute
 	}
 	override protected void Write(DCO_CommanderSpawnerComponent s, int index)	{ s.SetCrewed(index == 1); }
 }
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_SpawnerAutoVehTypeAttribute : DCO_SpawnerPresetAttribute
+{
+	override protected void GetLabels(notnull array<string> outLabels)
+	{
+		outLabels.Insert("Unarmed");
+		outLabels.Insert("Armed");
+		outLabels.Insert("Armed + APC");
+	}
+	override protected int Read(DCO_CommanderSpawnerComponent s)	{ return s.GetAutoVehArmed(); }
+	override protected void Write(DCO_CommanderSpawnerComponent s, int index)	{ s.SetAutoVehArmed(index); }
+}

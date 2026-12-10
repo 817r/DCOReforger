@@ -252,11 +252,38 @@ class DCO_LogiSupply
 		return c;
 	}
 
+	static IEntity ContainerHost(IEntity veh)
+	{
+		IEntity host = veh;
+		IEntity child;
+		if (veh)
+			child = veh.GetChildren();
+		while (!EntityContainer(host) && child)
+		{
+			host = child;
+			child = child.GetSibling();
+		}
+		if (EntityContainer(host))
+			return host;
+		return null;
+	}
+
 	static SCR_ResourceContainer TruckContainer(IEntity veh)
 	{
 		if (!veh || !Vehicle.Cast(veh))
 			return null;
-		return EntityContainer(veh);
+		return EntityContainer(ContainerHost(veh));
+	}
+
+	static float FillTruck(IEntity veh)
+	{
+		IEntity host = ContainerHost(veh);
+		SCR_ResourceContainer c = EntityContainer(host);
+		if (!c)
+			return -1;
+		c.SetResourceValue(c.GetMaxResourceValue());
+		SCR_ResourceComponent.FindResourceComponent(host).Replicate();
+		return c.GetResourceValue();
 	}
 
 	static float ContainerValue(SCR_ResourceContainer c)
@@ -282,6 +309,74 @@ class DCO_LogiSupply
 			return 0;
 		}
 		return take;
+	}
+
+	static void EnsureBase(AICommander_BaseComponent cmd, int containers)
+	{
+		float stock = DCO_Ctx.TuneG("logi.base_stock", 600.0);
+		if (stock <= 0 || containers > 0 || cmd.m_bDCOBaseDone || !Paying(cmd))
+			return;
+		cmd.m_bDCOBaseDone = true;
+		string src;
+		vector pos = DCO_Util.Surface(cmd.GetHubFor(cmd.GetOwner().GetOrigin(), src) + Vector(3, 0, 3));
+		IEntity e;
+		Resource res = Resource.Load("{0FC0ECCFCBF82E00}Prefabs/Props/Military/SupplyBox/SupplyStack/SupplyStack_01/SupplyStack_01_storage_base.et");
+		if (res && res.IsValid())
+		{
+			EntitySpawnParams sp = new EntitySpawnParams();
+			sp.TransformMode = ETransformMode.WORLD;
+			sp.Transform[3] = pos;
+			e = GetGame().SpawnEntityPrefab(res, GetGame().GetWorld(), sp);
+		}
+		SCR_ResourceComponent rc;
+		SCR_ResourceContainer c;
+		if (e)
+			rc = SCR_ResourceComponent.FindResourceComponent(e);
+		if (rc)
+			c = rc.GetContainer(EResourceType.SUPPLIES);
+		if (!c)
+		{
+			DCO_Perf.Count("logi:base_failed");
+			DCO_Log.Write(DCO_ELogChannel.LOGI, DCO_ELogLevel.WARN, DCO_Log.IdCmd(cmd), string.Format("logi_base_failed cmd=%1 pos=%2 spawned=%3 component=%4", DCO_Log.IdCmd(cmd), DCO_Util.XZ(pos), DCO_Util.B01(e != null), DCO_Util.B01(rc != null)));
+			return;
+		}
+		c.SetMaxResourceValue(stock);
+		c.SetResourceValue(stock);
+		rc.Replicate();
+		cmd.m_DCOBase = e;
+		foreach (DCO_TransportTeamComponent t : cmd.GetTransportTeams())
+		{
+			if (t)
+				t.SetRallyPoint(pos);
+		}
+		DCO_Perf.Count("logi:base_established");
+		DCO_Log.Write(DCO_ELogChannel.LOGI, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), string.Format("logi_base_established cmd=%1 pos=%2 stock=%3 hub_src=%4 teams=%5", DCO_Log.IdCmd(cmd), DCO_Util.XZ(pos), Math.Round(c.GetResourceValue()), src, cmd.GetTransportTeams().Count()));
+		DCO_PlayerComms.SendToGameMasters("DCO", string.Format("%1 set up a supply base with %2 supplies.", cmd.GetCommanderUID(), Math.Round(stock)));
+	}
+
+	static float LoadTruckAtHub(AICommander_BaseComponent cmd, IEntity veh)
+	{
+		float want = DCO_Ctx.TuneG("logi.truck_load", 200.0);
+		SCR_ResourceContainer tc = TruckContainer(veh);
+		if (!cmd || !tc || want <= 0 || tc.GetResourceValue() >= want - 0.5 || !Paying(cmd))
+			return 0;
+		string src;
+		if (vector.DistanceXZ(veh.GetOrigin(), cmd.GetHubFor(cmd.GetOwner().GetOrigin(), src)) > DCO_Ctx.TuneG("logi.hub_supply_m", 60.0))
+			return 0;
+		float left = want - tc.GetResourceValue();
+		float moved;
+		foreach (SCR_ResourceComponent rc : HubContainers(cmd))
+		{
+			if (left - moved <= 0.01)
+				break;
+			moved += Transfer(rc.GetContainer(EResourceType.SUPPLIES), tc, left - moved);
+		}
+		if (moved > 0)
+		{
+			DCO_Perf.Count("logi:truck_load");
+			DCO_Log.Write(DCO_ELogChannel.LOGI, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), string.Format("logi_truck_load cmd=%1 veh=%2 loaded=%3 truck=%4 hub_src=%5", DCO_Log.IdCmd(cmd), DCO_Log.IdVeh(veh), moved.ToString(-1, 1), tc.GetResourceValue().ToString(-1, 1), src));
+		}
+		return moved;
 	}
 
 	static float UnloadToHub(AICommander_BaseComponent cmd, SCR_ResourceContainer truck, float amount)
@@ -406,6 +501,24 @@ class DCO_LogiSupply
 		s_mLogAt.Set(cmd, now);
 		int n;
 		float stock = HubStock(cmd, n);
+		EnsureBase(cmd, n);
+		float refillS = DCO_Ctx.TuneG("logi.hub_refill_s", 0.0);
+		if (refillS > 0 && n > 0 && Paying(cmd) && Math.Floor(now / refillS) != Math.Floor(at / refillS))
+		{
+			float added;
+			foreach (SCR_ResourceComponent rc : HubContainers(cmd))
+			{
+				SCR_ResourceContainer c = rc.GetContainer(EResourceType.SUPPLIES);
+				if (!c || c.GetMaxResourceValue() <= c.GetResourceValue())
+					continue;
+				added += c.GetMaxResourceValue() - c.GetResourceValue();
+				c.SetResourceValue(c.GetMaxResourceValue());
+				rc.Replicate();
+			}
+			DCO_Perf.Count("logi:hub_refill");
+			DCO_Log.Write(DCO_ELogChannel.LOGI, DCO_ELogLevel.INFO, DCO_Log.IdCmd(cmd), string.Format("logi_hub_refill cmd=%1 containers=%2 before=%3 added=%4 every_s=%5", DCO_Log.IdCmd(cmd), n, Math.Round(stock), Math.Round(added), Math.Round(refillS)));
+			stock = HubStock(cmd, n);
+		}
 		string mode = "free";
 		if (Paying(cmd))
 			mode = "paying";

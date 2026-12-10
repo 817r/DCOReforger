@@ -307,6 +307,9 @@ class DCO_VehiclePositioning
 
 		GetBadPos().Set(vehicle, rq.m_vMovePos);
 		GetBadPosTime().Set(vehicle, GetGame().GetWorld().GetWorldTime());
+		DCO_Perf.Count("veh:move_fail");
+		DCO_Log.Write(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO, DCO_Log.IdVeh(vehicle), string.Format("veh_move_fail veh=%1 reason=%2 d=%3",
+			DCO_Log.IdVeh(vehicle), typename.EnumToString(SCR_EAICombatMoveRequestFailReason, failReason), Math.Round(vector.DistanceXZ(vehicle.GetOrigin(), rq.m_vMovePos))));
 	}
 
 	protected static bool MakeCandidate(IEntity vehicle, vector origin, float ring, float angle, vector wpPos, float wpRadius, out vector cand)

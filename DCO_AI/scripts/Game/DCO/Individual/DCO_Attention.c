@@ -298,6 +298,8 @@ class DCO_Attention
 		m_iCur = best;
 		if (!changed || now < m_fLogAt_ms || !DCO_Log.On(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO))
 			return;
+		if (!contact && (why == "stale" || why == "look"))
+			return;
 		m_fLogAt_ms = now + 2000.0;
 		DCO_Log.Write(DCO_ELogChannel.UNIT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("attention_pick unit=%1 sector=%2 why=%3 threat=%4 stale_s=%5 prio=%6 pos=%7 own=%8 rear=%9", DCO_Log.IdUnit(me), best, why, thr.ToString(-1, 2), Math.Round(bestStale * scanMs * 0.001), Math.Round(prio), DCO_Log.Pos(pos), m_iOwnSector, DCO_Util.B01(rearMan)));
 	}

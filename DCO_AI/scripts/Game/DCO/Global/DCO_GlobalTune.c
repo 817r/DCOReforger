@@ -231,9 +231,13 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("ammo.magic_chance", "tune_ammo_magic_chance", 0.0, 0.0, 100.0);
 		DCO_TuneCfg("ammo.supp_min_mags", "tune_ammo_supp_min_mags", 1.0, 0.0, 5.0);
 		DCO_TuneCfg("ammo.supp_mode", "tune_ammo_supp_mode", 1.0, 0.0, 1.0);
+		DCO_TuneCfg("ammo.aim_save", "tune_ammo_aim_save", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("supp.gate_skip_m", "tune_supp_gate_skip_m", 3.0, 0.3, 10.0);
+		DCO_TuneCfg("supp.stand_clear", "tune_supp_stand_clear", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("ammo.supp_normal_mags", "tune_ammo_supp_normal_mags", 4.0, 2.0, 8.0);
 		DCO_TuneCfg("at.max_m", "tune_at_max_m", 350.0, 100.0, 600.0);
+		DCO_TuneCfg("at.soft_use", "tune_at_soft_use", 0.0, 0.0, 1.0);
+		DCO_TuneCfg("map.obj_mode", "tune_map_obj_mode", 0.0, 0.0, 3.0);
 		DCO_TuneCfg("at.group", "tune_at_group", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("gl.group", "tune_gl_group", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("gl.safe_m", "tune_gl_safe_m", 25.0, 15.0, 50.0);
@@ -264,6 +268,18 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("civ.pickup", "tune_civ_pickup", 0.0, 0.0, 1.0);
 		DCO_TuneCfg("civ.mode", "tune_civ_mode", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("civ.caution", "tune_civ_caution", 1.0, 0.0, 2.0);
+		DCO_TuneCfg("dis.on", "tune_dis_on", 0.0, 0.0, 1.0);
+		DCO_TuneCfg("dis.see_m", "tune_dis_see_m", 60.0, 5.0, 300.0);
+		DCO_TuneCfg("dis.weapon_m", "tune_dis_weapon_m", 40.0, 2.0, 300.0);
+		DCO_TuneCfg("dis.weapon_s", "tune_dis_weapon_s", 4.0, 0.5, 60.0);
+		DCO_TuneCfg("dis.close_m", "tune_dis_close_m", 6.0, 1.0, 50.0);
+		DCO_TuneCfg("dis.close_s", "tune_dis_close_s", 8.0, 0.5, 120.0);
+		DCO_TuneCfg("dis.calm_s", "tune_dis_calm_s", 30.0, 1.0, 600.0);
+		DCO_TuneCfg("dis.blown_s", "tune_dis_blown_s", 90.0, 5.0, 1800.0);
+		DCO_TuneCfg("dis.stare_at", "tune_dis_stare_at", 0.5, 0.0, 1.0);
+		DCO_TuneCfg("dis.notify", "tune_dis_notify", 1.0, 0.0, 1.0);
+		DCO_TuneCfg("dis.forget_s", "tune_dis_forget_s", 600.0, 0.0, 3600.0);
+		DCO_TuneCfg("dis.smart", "tune_dis_smart", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("civ.hide_s", "tune_civ_hide_s", 180.0, 10.0, 900.0);
 		DCO_TuneCfg("civ.cautious_s", "tune_civ_cautious_s", 240.0, 10.0, 900.0);
 		DCO_TuneCfg("ind.yield_m", "tune_ind_yield_m", 150.0, 0.0, 600.0);
@@ -302,6 +318,7 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("tac.lost_contact_s", "tune_tac_lost_contact_s", 60.0, 20.0, 600.0);
 		DCO_TuneCfg("tac.pursuit_consol_s", "tune_tac_pursuit_consol_s", 180.0, 60.0, 900.0);
 		DCO_TuneCfg("cmd.retreat_thr", "tune_cmd_retreat_thr", 1.0, 0.0, 1.0);
+		DCO_TuneCfg("cmd.empty_server", "tune_cmd_empty_server", 0.0, 0.0, 2.0);
 		DCO_TuneCfg("learn.ind_on", "tune_learn_ind_on", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("learn.ind_cap", "tune_learn_ind_cap", 0.25, 0.0, 0.5);
 		DCO_TuneCfg("learn.ind_explore", "tune_learn_ind_explore", 0.12, 0.0, 0.5);
@@ -343,6 +360,9 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("logi.supply_runs", "tune_logi_supply_runs", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("logi.resupply_wait_s", "tune_logi_resupply_wait_s", 90.0, 20.0, 600.0);
 		DCO_TuneCfg("logi.hub_low", "tune_logi_hub_low", 300.0, 0.0, 5000.0);
+		DCO_TuneCfg("logi.base_stock", "tune_logi_base_stock", 600.0, 0.0, 5000.0);
+		DCO_TuneCfg("logi.truck_load", "tune_logi_truck_load", 200.0, 0.0, 2000.0);
+		DCO_TuneCfg("logi.hub_refill_s", "tune_logi_hub_refill_s", 0.0, 0.0, 3600.0);
 		DCO_TuneCfg("logi.depot_search_m", "tune_logi_depot_search_m", 3000.0, 200.0, 10000.0);
 		DCO_TuneCfg("logi.depot_min", "tune_logi_depot_min", 200.0, 0.0, 5000.0);
 		DCO_TuneCfg("logi.transfer_amount", "tune_logi_transfer_amount", 500.0, 50.0, 5000.0);
@@ -367,6 +387,8 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("thr.flank_route", "tune_thr_flank_route", 0.0, 0.0, 1.0);
 		DCO_TuneCfg("thr.flank_retarget", "tune_thr_flank_retarget", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("thr.flank_retarget_m", "tune_thr_flank_retarget_m", 30.0, 10.0, 150.0);
+		DCO_TuneCfg("thr.hunt_cmd", "tune_thr_hunt_cmd", 1.0, 0.0, 1.0);
+		DCO_TuneCfg("thr.cmd_spot_m", "tune_thr_cmd_spot_m", 200.0, 20.0, 1000.0);
 		DCO_TuneCfg("rearm.rel_init", "tune_rearm_rel_init", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("rearm.end_rel", "tune_rearm_end_rel", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("pc.night_on", "tune_pc_night_on", 1.0, 0.0, 1.0);
@@ -412,6 +434,9 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("smk.pos_v2", "tune_smk_pos_v2", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("strag.skip_fighting", "tune_strag_skip_fighting", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("strag.repeat_s", "tune_strag_repeat_s", 45.0, 0.0, 300.0);
+		DCO_TuneCfg("strag.unstuck", "tune_strag_unstuck", 1.0, 0.0, 1.0);
+		DCO_TuneCfg("strag.unstuck_s", "tune_strag_unstuck_s", 45.0, 10.0, 600.0);
+		DCO_TuneCfg("strag.tp_player_m", "tune_strag_tp_player_m", 150.0, 0.0, 2000.0);
 		DCO_TuneCfg("idle.join_fight_m", "tune_idle_join_fight_m", 250.0, 0.0, 1000.0);
 		DCO_TuneCfg("medic.keep_fighting", "tune_medic_keep_fighting", 1.0, 0.0, 4.0);
 		DCO_TuneCfg("medic.danger_gate", "tune_medic_danger_gate", 1.0, 0.0, 1.0);
@@ -579,6 +604,7 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("tb.bound_max_s", "tune_tb_bound_max_s", 12.0, 3.0, 40.0);
 		DCO_TuneCfg("tb.idle_s", "tune_tb_idle_s", 4.0, 1.0, 20.0);
 		DCO_TuneCfg("tb.deadlock_s", "tune_tb_deadlock_s", 10.0, 3.0, 60.0);
+		DCO_TuneCfg("tb.enemy_m", "tune_tb_enemy_m", 400.0, 0.0, 2000.0);
 		DCO_TuneCfg("tb.ow_sup", "tune_tb_ow_sup", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("tb.ow_sup_s", "tune_tb_ow_sup_s", 15.0, 0.0, 60.0);
 		DCO_TuneCfg("tgt.claim", "tune_tgt_claim", 1.0, 0.0, 1.0);
@@ -620,6 +646,7 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("rt.move_fire_m", "tune_rt_move_fire_m", 150.0, 0.0, 400.0);
 		DCO_TuneCfg("roe.self_defence_m", "tune_roe_self_defence_m", 150.0, 0.0, 600.0);
 		DCO_TuneCfg("roe.under_fire_s", "tune_roe_under_fire_s", 30.0, 0.0, 300.0);
+		DCO_TuneCfg("lr.max_mul", "tune_lr_max_mul", 2.0, 0.0, 5.0);
 		DCO_TuneCfg("att.on", "tune_att_on", 1.0, 0.0, 1.0);
 		DCO_TuneCfg("att.scan_s", "tune_att_scan_s", 15.0, 1.0, 60.0);
 		DCO_TuneCfg("att.near_m", "tune_att_near_m", 15.0, 0.0, 40.0);
@@ -658,6 +685,7 @@ modded class DCO_GlobalAIComponent
 		DCO_TuneCfg("reinf.idle_block", "tune_reinf_idle_block", 2.0, 0.0, 10.0);
 		DCO_TuneCfg("reinf.recon_gap_s", "tune_reinf_recon_gap_s", 900.0, 0.0, 3600.0);
 		DCO_TuneCfg("reinf.truck_gap_s", "tune_reinf_truck_gap_s", 300.0, 0.0, 3600.0);
+		DCO_TuneCfg("reinf.truck_max", "tune_reinf_truck_max", 3.0, 0.0, 20.0);
 		DCO_TuneCfg("logi.truck_request", "tune_logi_truck_request", 1.0, 0.0, 1.0);
 	}
 

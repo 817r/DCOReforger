@@ -157,8 +157,72 @@ class DCO_PerfHub
 		}
 	}
 
+	protected static ref array<SCR_AIWaypoint> s_aWp;
+	protected static int s_iWpSeen;
+	protected static int s_iWpAlive;
+	protected static int s_iWpHeld;
+	protected static int s_iWpDeleted;
+
+	static void WpSeen(AIGroup grp, AIWaypoint wp)
+	{
+		SCR_AIWaypoint s = SCR_AIWaypoint.Cast(wp);
+		if (!s || !s.m_bDCOOwned)
+			return;
+		s.m_DCOLastGrp = grp;
+		s.m_bDCOFree = false;
+		if (s.m_bDCOSeen)
+			return;
+		s.m_bDCOSeen = true;
+		if (!s_aWp)
+			s_aWp = new array<SCR_AIWaypoint>();
+		s_aWp.Insert(s);
+		s_iWpSeen++;
+	}
+
+	protected static void WpSweep()
+	{
+		s_iWpAlive = 0;
+		s_iWpHeld = 0;
+		if (!s_aWp || !Replication.IsServer())
+			return;
+		array<AIWaypoint> tmp = {};
+		for (int i = s_aWp.Count() - 1; i >= 0; i--)
+		{
+			SCR_AIWaypoint s = s_aWp[i];
+			if (!s)
+			{
+				s_aWp.Remove(i);
+				continue;
+			}
+			bool held;
+			if (s.m_DCOLastGrp)
+			{
+				s.m_DCOLastGrp.GetWaypoints(tmp);
+				held = tmp.Contains(s);
+			}
+			if (held)
+			{
+				s.m_bDCOFree = false;
+				s_iWpAlive++;
+				s_iWpHeld++;
+				continue;
+			}
+			if (!s.m_bDCOFree)
+			{
+				s.m_bDCOFree = true;
+				s_iWpAlive++;
+				continue;
+			}
+			s_aWp.Remove(i);
+			s_iWpDeleted++;
+			DCO_Perf.Count("wp:sweep_delete");
+			SCR_EntityHelper.DeleteEntityAndChildren(s);
+		}
+	}
+
 	protected static void WriteMinute()
 	{
+		WpSweep();
 		DCO_GlobalAIComponent g = DCO_GlobalAIComponent.GetInstance();
 		if (g && g.DCO_TuneF("perf.minute_line", 1.0) <= 0)
 			return;
@@ -214,6 +278,7 @@ class DCO_PerfHub
 			fps.ToString(-1, 1), fpsMin.ToString(-1, 1), DCO_Gov.Level(), active, limit, DCO_Hostiles.Sim(), players, groups, high);
 		line += string.Format(" asleep_groups=%1 asleep_men=%2 sleeps=%3 wakes=%4 paper_moving=%5 paper_fighting=%6 paper_lost=%7 paper_destroyed=%8",
 			dormGroups, dormMen, s_iSleeps, s_iWakes, DCO_Paper.s_iMoving, DCO_Paper.s_iFighting, s_iPaperLost, s_iPaperGone);
+		line += string.Format(" wp_seen=%1 wp_alive=%2 wp_held=%3 wp_deleted=%4", s_iWpSeen, s_iWpAlive, s_iWpHeld, s_iWpDeleted);
 		Print("[DCO] " + line, LogLevel.NORMAL);
 		DCO_Log.Perf(line, line);
 	}

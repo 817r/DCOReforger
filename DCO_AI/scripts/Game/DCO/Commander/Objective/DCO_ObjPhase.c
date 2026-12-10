@@ -59,7 +59,7 @@ modded class CMD_AICommanderObjectiveComponent
 		return m_sDCOFirstOwner;
 	}
 
-	protected bool DCO_PhaseConditions(FactionKey fk, out string why)
+	protected bool DCO_PhaseConditions(FactionKey fk, out string why, bool reverse)
 	{
 		AICommander_ManagerComponent mgr = AICommander_ManagerComponent.GetInstance();
 		if (!mgr)
@@ -73,11 +73,15 @@ modded class CMD_AICommanderObjectiveComponent
 					pa.DCO_PhaseFirstOwner();
 			}
 		}
-		if (m_iDCOPhase > 1)
+		if (m_iDCOPhase > 1 || (reverse && m_iDCOPhase >= 1))
 		{
 			foreach (CMD_AICommanderObjectiveComponent o : mgr.m_aObjective)
 			{
-				if (!o || o == this || o.DCO_GetPhase() <= 0 || o.DCO_GetPhase() >= m_iDCOPhase)
+				if (!o || o == this || o.DCO_GetPhase() <= 0)
+					continue;
+				if (reverse && o.DCO_GetPhase() <= m_iDCOPhase)
+					continue;
+				if (!reverse && o.DCO_GetPhase() >= m_iDCOPhase)
 					continue;
 				if (!o.IsCapturedBy(fk))
 				{
@@ -139,35 +143,39 @@ modded class CMD_AICommanderObjectiveComponent
 		return true;
 	}
 
-	bool DCO_PhaseActive(FactionKey fk, out string why)
+	bool DCO_PhaseActive(FactionKey fk, out string why, bool reverse = false)
 	{
-		if (!DCO_HasPhaseRules() || IsCapturedBy(fk))
+		bool rules = DCO_HasPhaseRules() || (reverse && m_iDCOPhase >= 1);
+		if (!rules || IsCapturedBy(fk))
 			return true;
 		if (!m_mDCOPhaseMetAt)
 			m_mDCOPhaseMetAt = new map<FactionKey, float>();
 		if (!m_mDCOPhaseOn)
 			m_mDCOPhaseOn = new map<FactionKey, bool>();
+		FactionKey key = fk;
+		if (reverse)
+			key = fk + "~rev";
 		float now = DCO_Util.NowS();
 		bool wasOn;
-		m_mDCOPhaseOn.Find(fk, wasOn);
-		if (!DCO_PhaseConditions(fk, why))
+		m_mDCOPhaseOn.Find(key, wasOn);
+		if (!DCO_PhaseConditions(fk, why, reverse))
 		{
-			m_mDCOPhaseMetAt.Remove(fk);
+			m_mDCOPhaseMetAt.Remove(key);
 			if (wasOn)
 			{
-				m_mDCOPhaseOn.Set(fk, false);
+				m_mDCOPhaseOn.Set(key, false);
 				DCO_Perf.Count("obj_phase:revert");
-				string rl = string.Format("obj_phase_revert obj=%1 faction=%2 phase=%3 why=%4", GetLogName(), fk, m_iDCOPhase, why);
+				string rl = string.Format("obj_phase_revert obj=%1 faction=%2 phase=%3 why=%4 reverse=%5", GetLogName(), fk, m_iDCOPhase, why, DCO_Util.B01(reverse));
 				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", rl);
 				DCO_Events.Operation(rl);
 			}
 			return false;
 		}
 		float metAt;
-		if (!m_mDCOPhaseMetAt.Find(fk, metAt))
+		if (!m_mDCOPhaseMetAt.Find(key, metAt))
 		{
 			metAt = now;
-			m_mDCOPhaseMetAt.Set(fk, now);
+			m_mDCOPhaseMetAt.Set(key, now);
 		}
 		if (now - metAt < m_fDCOActiveDelay)
 		{
@@ -176,9 +184,9 @@ modded class CMD_AICommanderObjectiveComponent
 		}
 		if (!wasOn)
 		{
-			m_mDCOPhaseOn.Set(fk, true);
+			m_mDCOPhaseOn.Set(key, true);
 			DCO_Perf.Count("obj_phase:active");
-			string al = string.Format("obj_phase_active obj=%1 faction=%2 phase=%3 waited_s=%4", GetLogName(), fk, m_iDCOPhase, Math.Round(now - metAt));
+			string al = string.Format("obj_phase_active obj=%1 faction=%2 phase=%3 waited_s=%4 reverse=%5", GetLogName(), fk, m_iDCOPhase, Math.Round(now - metAt), DCO_Util.B01(reverse));
 			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", al);
 			DCO_Events.Operation(al);
 		}
@@ -193,11 +201,11 @@ class DCO_ObjPhase
 		return DCO_Ctx.TuneG("obj.phase_on", 1) > 0;
 	}
 
-	static bool ActiveFor(CMD_AICommanderObjectiveComponent obj, FactionKey fk, out string why)
+	static bool ActiveFor(CMD_AICommanderObjectiveComponent obj, FactionKey fk, out string why, bool reverse = false)
 	{
 		if (!obj || !On())
 			return true;
-		return obj.DCO_PhaseActive(fk, why);
+		return obj.DCO_PhaseActive(fk, why, reverse);
 	}
 
 	static CMD_AICommanderObjectiveComponent FindByName(string name)

@@ -268,12 +268,30 @@ class DCO_GroupJobs
 		return "custom";
 	}
 
+	static void Revoke(DCO_GroupUtilityComponent g)
+	{
+		AICommander_BaseComponent cmd = g.GetMyCommander();
+		if (!Replication.IsServer() || !cmd || g.IsPlayerGroup())
+			return;
+		DCO_EGroupTask task = g.GetTask();
+		int need = OfTask(task);
+		if (need == 0 || Allows(g, need))
+			return;
+		bool released = cmd.DCO_RevokeTask(g);
+		if (released)
+			DCO_Perf.Count("grpjob:revoke");
+		else
+			DCO_Perf.Count("grpjob:revoke_kept");
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("grp_flags_revoke cmd=%1 grp=%2 task=%3 mask=%4 released=%5", cmd.GetCommanderUID(), DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())), typename.EnumToString(DCO_EGroupTask, task), g.GetAllowedJobs(), DCO_Util.B01(released)));
+	}
+
 	static void LogSet(DCO_GroupUtilityComponent g, int playerID)
 	{
 		if (!g || !g.GetOwner())
 			return;
 		int mask = g.GetAllowedJobs();
 		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("grp_flags_set grp=%1 preset=%2 mask=%3 first=%4 empty=%5 player=%6", DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner())), PresetName(mask), mask, DCO_Util.B01(g.IsFirstToFight()), DCO_Util.B01(mask == 0), playerID));
+		Revoke(g);
 		if (mask == 0)
 		{
 			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.WARN, "-", string.Format("grp_flags_empty grp=%1 msg=gets_no_commander_jobs", DCO_Log.IdGroup(SCR_AIGroup.Cast(g.GetOwner()))));

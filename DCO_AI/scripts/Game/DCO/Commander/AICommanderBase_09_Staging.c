@@ -369,7 +369,7 @@ modded class AICommander_BaseComponent
 				continue;
 			if (g2.GetTask() != DCO_EGroupTask.NONE && g2.GetTask() != DCO_EGroupTask.PATROL)
 				continue;
-			if (!DCO_ArmorPair.ArmedCrew(g2))
+			if (!DCO_ArmorPair.ArmedCrew(g2) || !DCO_GroupJobs.Gate(this, g2, DCO_EGroupJob.SBF, "veh_sbf_soft"))
 				continue;
 			float d = vector.DistanceXZ(g2.GetOwner().GetOrigin(), objPos);
 			if (d < bestD)
@@ -398,7 +398,7 @@ modded class AICommander_BaseComponent
 		if (attached >= 2)
 			return;
 
-		DCO_GroupUtilityComponent armor = FindBestIdleGroupForTask(DCO_EGroupTask.ATTACK, obj.GetOwner().GetOrigin(), false, null, -1, true);
+		DCO_GroupUtilityComponent armor = FindBestIdleGroupForTask(DCO_EGroupTask.ATTACK, obj.GetOwner().GetOrigin(), false, null, -1, true, 0, DCO_EGroupJob.SBF);
 		if (!armor)
 			armor = DCO_IdleArmedSoft(obj);
 		if (!armor || armor.IsPlayerGroup())
@@ -618,9 +618,9 @@ modded class AICommander_BaseComponent
 		while (list.Count() < want && guard < m_iScopeFixTries)
 		{
 			guard++;
-			DCO_GroupUtilityComponent f = FindBestIdleGroupForTask(DCO_EGroupTask.NONE, objPos, false, obj);
+			DCO_GroupUtilityComponent f = FindBestIdleGroupForTask(DCO_EGroupTask.NONE, objPos, false, obj, -1, false, 0, DCO_EGroupJob.SBF);
 			if (!f && DCO_Ctx.TuneForCmd(this, "veh.sbf", 0) > 0)
-				f = FindBestIdleGroupForTask(DCO_EGroupTask.NONE, objPos, false, obj, -1, true);
+				f = FindBestIdleGroupForTask(DCO_EGroupTask.NONE, objPos, false, obj, -1, true, 0, DCO_EGroupJob.SBF);
 			if (!f || f.IsPlayerGroup())
 				break;
 			float owMin = m_fScopeFixOwMin;
@@ -829,6 +829,13 @@ modded class AICommander_BaseComponent
 		bool rel;
 		if (m_mAssaultReleased.Find(obj, rel) && rel)
 			return;
+		if (m_Tactics.ControlsObjective(obj))
+		{
+			DCO_Perf.Count("assault_go:skip_tactic");
+			if (DCO_RoleOnce(obj.GetLogName() + "|assault_go_skip", 60.0))
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("assault_go_skip cmd=%1 obj=%2 why=%3 reason=tactic_controls tactic=%4", m_sCommanderUID, obj.GetLogName(), why, DCO_TacticNameOf(m_Tactics.GetPlan(obj))));
+			return;
+		}
 		if (!m_mStagingStartTime.Contains(obj))
 			m_mStagingStartTime.Insert(obj, worldTime);
 		DCO_Perf.Count("assault_go:" + why);
@@ -1147,25 +1154,6 @@ modded class AICommander_BaseComponent
 		float  objRad    = obj.GetRadius();
 		int    slotsLeft = required - obj.GetCurrentAssignedGroupCount(m_sFactionKey);
 
-		if (required >= 2 && !ObjectiveHasSuppressGroup(obj) && onObjAll + 1 < DCO_Force.AttackMax(this) && DCO_SbfAllowed(obj))
-		{
-			DCO_GroupUtilityComponent suppressGrp = FindBestIdleGroupForTask(DCO_EGroupTask.SUPPORT_BY_FIRE, objCenter, false, obj);
-			if (suppressGrp && !suppressGrp.IsPlayerGroup() && CanCommitGroup(suppressGrp))
-			{
-				vector suppressPos = m_Ops.FindOverwatch(obj, suppressGrp.GetOwner().GetOrigin(), -1, -1, -1, GetCommanderFactionKey());
-				if (suppressPos != vector.Zero)
-				{
-					suppressGrp.CompleteAllWaypoints();
-					suppressGrp.SetGroupObjective(obj);
-					if (!TryAssignTransport(suppressGrp, suppressPos, worldTime, DCO_EGroupTask.SUPPORT_BY_FIRE))
-					{
-						suppressGrp.SetTask(DCO_EGroupTask.SUPPORT_BY_FIRE, "AICommanderBase:6821");
-						SpawnMoveRoute(suppressGrp, suppressGrp.GetOwner().GetOrigin(), suppressPos, worldTime);
-					}
-				}
-			}
-		}
-
 		if (slotsLeft > 0)
 		{
 			DCO_GroupUtilityComponent assaultGrp = FindBestIdleGroupForTask(DCO_EGroupTask.ATTACK, objCenter, false, obj);
@@ -1201,6 +1189,34 @@ modded class AICommander_BaseComponent
 					assaultGrp.SetGroupObjective(obj);
 					obj.SetObjectiveGroup(m_sFactionKey, 1);
 					slotsLeft = slotsLeft - 1;
+				}
+			}
+		}
+
+		if (required >= 2 && !ObjectiveHasSuppressGroup(obj) && DCO_SbfAllowed(obj))
+		{
+			if (obj.GetCurrentAssignedGroupCount(m_sFactionKey) < 1)
+			{
+				DCO_Perf.Count("sbf:wait_assault");
+				if (DCO_GroupJobs.LogDue(m_sCommanderUID + "|" + obj.GetLogName() + "|sbf_wait", 120.0))
+					DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("sbf_wait_assault cmd=%1 obj=%2 required=%3 (no assault group on the objective yet, support by fire not sent)", m_sCommanderUID, obj.GetLogName(), required));
+			}
+			else if (DCO_GroupsOnObj(obj) < DCO_Force.AttackMax(this))
+			{
+				DCO_GroupUtilityComponent suppressGrp = FindBestIdleGroupForTask(DCO_EGroupTask.SUPPORT_BY_FIRE, objCenter, false, obj);
+				if (suppressGrp && !suppressGrp.IsPlayerGroup() && CanCommitGroup(suppressGrp))
+				{
+					vector suppressPos = m_Ops.FindOverwatch(obj, suppressGrp.GetOwner().GetOrigin(), -1, -1, -1, GetCommanderFactionKey());
+					if (suppressPos != vector.Zero)
+					{
+						suppressGrp.CompleteAllWaypoints();
+						suppressGrp.SetGroupObjective(obj);
+						if (!TryAssignTransport(suppressGrp, suppressPos, worldTime, DCO_EGroupTask.SUPPORT_BY_FIRE))
+						{
+							suppressGrp.SetTask(DCO_EGroupTask.SUPPORT_BY_FIRE, "AICommanderBase:6821");
+							SpawnMoveRoute(suppressGrp, suppressGrp.GetOwner().GetOrigin(), suppressPos, worldTime);
+						}
+					}
 				}
 			}
 		}

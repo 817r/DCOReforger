@@ -22,6 +22,13 @@ class DCO_VehActState
 	float m_fStuckAt_ms = -1;
 	int m_iStuckFails;
 	float m_fStuckHold_ms;
+	vector m_vIncoming;
+	float m_fIncomingAt_ms = -1;
+	float m_fNextIncomingLog_ms;
+	vector m_vMoveReqPos;
+	float m_fMoveReqAt_ms = -1;
+	string m_sMoveReq = "-";
+	int m_iNoMove;
 }
 
 class DCO_VehicleActive
@@ -244,6 +251,24 @@ class DCO_VehicleActive
 			st.m_aRockets.Remove(0);
 	}
 
+	static void NoteIncoming(SCR_AIUtilityComponent u, vector pos)
+	{
+		IEntity veh = DCO_VehicleCombat.GetVehicle(u.m_OwnerEntity);
+		int cls = VehClass(veh);
+		if (cls == 0)
+			return;
+		DCO_VehActState st = Get(veh);
+		float now = GetGame().GetWorld().GetWorldTime();
+		st.m_vIncoming = pos;
+		st.m_fIncomingAt_ms = now;
+		DCO_Perf.Count("veh:incoming");
+		if (now < st.m_fNextIncomingLog_ms)
+			return;
+		st.m_fNextIncomingLog_ms = now + 30000.0;
+		DCO_Log.Write(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO, DCO_Log.IdVeh(veh), string.Format("veh_incoming veh=%1 class=%2 dist=%3 armoured=%4",
+			DCO_Log.IdVeh(veh), ClassName(cls), Math.Round(vector.DistanceXZ(veh.GetOrigin(), pos)), DCO_Util.B01(DCO_VehicleCombat.IsArmored(veh))));
+	}
+
 	static void NoteFirePos(IEntity veh, vector pos)
 	{
 		DCO_VehActState st = Get(veh);
@@ -393,6 +418,14 @@ class DCO_VehicleActive
 		int cls = VehClass(veh);
 		if (cls == 0)
 			return;
+		DCO_VehActState st = Get(veh);
+		float now = GetGame().GetWorld().GetWorldTime();
+		if (st.m_fIncomingAt_ms >= 0 && now - st.m_fIncomingAt_ms < 8000.0)
+		{
+			BaseTarget icur = u.m_CombatComponent.GetCurrentTarget();
+			if (!icur || icur.GetTimeSinceSeen() >= 2.0)
+				Recon(u, veh, st, st.m_vIncoming, 0, false, "incoming", cls, now);
+		}
 		SCR_AICombatMoveState ds = DriverState(veh);
 		if (!ds)
 			return;
@@ -406,8 +439,6 @@ class DCO_VehicleActive
 			DCO_Perf.Count("veh:active_skip_task");
 			return;
 		}
-		DCO_VehActState st = Get(veh);
-		float now = GetGame().GetWorld().GetWorldTime();
 		bool relentless = DCO_Relentless.Unit(u);
 		if (st.m_bWithdrawn && st.m_sWithdrawWhy == "rockets" && now - st.m_fWithdrawAt_ms > 60000.0 && !DCO_VehiclePositioning.IsHiding(veh))
 		{
@@ -446,7 +477,7 @@ class DCO_VehicleActive
 			if (st.m_vAnchor == vector.Zero)
 				st.m_vAnchor = veh.GetOrigin();
 			bool gdOk = gd <= EffMax(cls) * 1.5 || relentless;
-			if (gdOk && now >= st.m_fNextSeek_ms && !st.m_bWithdrawn && !ds.IsExecutingRequest() && !DCO_VehiclePositioning.IsHiding(veh))
+			if (gdOk && now >= st.m_fNextSeek_ms && !st.m_bWithdrawn && !ds.IsExecutingRequest() && !DCO_VehiclePositioning.IsHiding(veh) && !NoMove(u, veh, ds, st, cls, now))
 			{
 				DCO_Perf.Count("veh:seek_group_intel");
 				Seek(u, veh, ds, st, cls, gpos, true, "group_intel", now);
@@ -525,6 +556,56 @@ class DCO_VehicleActive
 			Recon(u, veh, st, known.GetLastSeenPosition(), known.GetTimeSinceSeen(), Confirmed(known), "own", cls, now);
 			Idle(u, veh, st, now, "no_los", d, cls);
 		}
+	}
+
+	protected static bool NoMove(SCR_AIUtilityComponent u, IEntity veh, SCR_AICombatMoveState ds, DCO_VehActState st, int cls, float now)
+	{
+		if (st.m_fMoveReqAt_ms < 0)
+			return false;
+		float moved = vector.DistanceXZ(veh.GetOrigin(), st.m_vMoveReqPos);
+		float waited = now - st.m_fMoveReqAt_ms;
+		st.m_fMoveReqAt_ms = -1;
+		if (moved >= 3.0)
+		{
+			st.m_iNoMove = 0;
+			return false;
+		}
+		st.m_iNoMove++;
+		string beh = "-";
+		Vehicle v = Vehicle.Cast(veh);
+		if (v && v.GetPilot())
+		{
+			AIControlComponent ctrl = AIControlComponent.Cast(v.GetPilot().FindComponent(AIControlComponent));
+			SCR_ChimeraAIAgent da;
+			if (ctrl)
+				da = SCR_ChimeraAIAgent.Cast(ctrl.GetAIAgent());
+			if (da && da.m_UtilityComponent && da.m_UtilityComponent.GetExecutedAction())
+				beh = da.m_UtilityComponent.GetExecutedAction().ClassName();
+		}
+		string oldFail = "-";
+		if (ds.GetOldRequest())
+			oldFail = typename.EnumToString(SCR_EAICombatMoveRequestFailReason, ds.GetOldRequest().m_eFailReason);
+		string task = "-";
+		string phase = "-";
+		AIAgent ag = u.GetAIAgent();
+		if (ag && ag.GetParentGroup())
+		{
+			DCO_GroupUtilityComponent dg = DCO_GroupUtilityComponent.Cast(ag.GetParentGroup().FindComponent(DCO_GroupUtilityComponent));
+			if (dg)
+			{
+				task = typename.EnumToString(DCO_EGroupTask, dg.GetTask());
+				phase = typename.EnumToString(DCO_ETaskPhase, dg.GetPhase());
+			}
+		}
+		DCO_Perf.Count("veh:no_move");
+		DCO_Log.Write(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO, DCO_Log.IdVeh(veh), string.Format("veh_no_move veh=%1 class=%2 fails=%3 moved_m=%4 waited_s=%5 last=%6 driver_beh=%7 req_exec=%8 old_fail=%9",
+			DCO_Log.IdVeh(veh), ClassName(cls), st.m_iNoMove, moved.ToString(-1, 1), Math.Round(waited / 1000.0), st.m_sMoveReq, beh, DCO_Util.B01(ds.IsExecutingRequest()), oldFail) + string.Format(" task=%1 phase=%2", task, phase));
+		if (st.m_iNoMove < 3)
+			return false;
+		st.m_iNoMove = 0;
+		st.m_fNextSeek_ms = now + 120000.0;
+		DCO_Perf.Count("veh:no_move_hold");
+		return true;
 	}
 
 	protected static bool DCO_StuckCheck(IEntity veh, SCR_AICombatMoveState ds, DCO_VehActState st, int cls, vector lkp, float now)
@@ -689,6 +770,12 @@ class DCO_VehicleActive
 				}
 			}
 		}
+		if (action == "firepos" || action == "advance" || action == "advance_at" || action == "backoff_at")
+		{
+			st.m_vMoveReqPos = veh.GetOrigin();
+			st.m_fMoveReqAt_ms = now;
+			st.m_sMoveReq = action;
+		}
 		DCO_Perf.Count("veh:seek_" + action);
 		DCO_Log.Write(DCO_ELogChannel.VEH, DCO_ELogLevel.INFO, DCO_Log.IdVeh(veh), string.Format("veh_firepos_seek veh=%1 class=%2 trigger=%3 checks=%4 found=%5 action=%6 move=%7 tgt_d=%8 at=%9",
 			DCO_Log.IdVeh(veh), ClassName(cls), trigger, checks, DCO_Util.B01(found), action, Math.Round(vector.DistanceXZ(veh.GetOrigin(), pos)), Math.Round(d), DCO_Util.B01(at)) + string.Format(" bound_r=%1 bound_d=%2", Math.Round(boundR), Math.Round(vc)));
@@ -742,7 +829,7 @@ class DCO_VehicleActive
 			return;
 		if (!DCO_GlobalAIComponent.BehaviorOnUtility(u, DCO_EBehavior.SUPPRESS_LAST_KNOWN))
 			return;
-		if (age < 5.0 || age > 60.0)
+		if (src != "incoming" && (age < 5.0 || age > 60.0))
 			return;
 		if (vector.DistanceXZ(veh.GetOrigin(), lkp) > EffMax(cls))
 			return;

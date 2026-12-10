@@ -194,6 +194,9 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 	[Attribute("0", UIWidgets.Slider, "Vehicle chance (%): a group without a vehicle of its own gets an unarmed ground vehicle from its faction catalog with enough seats. 0 = only groups that bring a vehicle.", params: "0 100 5", category: "Content")]
 	protected float m_fVehicleChance;
 
+	[Attribute("0", UIWidgets.EditBox, "Auto vehicle type for Vehicle chance: 0 = Unarmed, 1 = Armed (mounted weapon), 2 = Armed + APC. Armed vehicles need Vehicles = Crewed; without it the group gets an unarmed vehicle. Never tanks.", category: "Content")]
+	protected int m_iAutoVehArmed;
+
 	[Attribute("1", UIWidgets.ComboBox, "Default experience for catalog groups (empty pool).", enums: ParamEnumArray.FromEnum(DCO_ESpawnerExperience), category: "Content")]
 	protected DCO_ESpawnerExperience m_eDefExperience;
 
@@ -382,6 +385,8 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 	void SetCrewed(bool b)						{ m_bCrewed = b; LogEdit("vehicles", b.ToString()); }
 	float GetVehicleChance()					{ return m_fVehicleChance; }
 	void SetVehicleChance(float v)				{ m_fVehicleChance = Math.Clamp(v, 0, 100); LogEdit("vehicle_chance", m_fVehicleChance.ToString()); }
+	int GetAutoVehArmed()						{ return m_iAutoVehArmed; }
+	void SetAutoVehArmed(int v)					{ m_iAutoVehArmed = Math.ClampInt(v, 0, 2); LogEdit("auto_vehicle_type", m_iAutoVehArmed.ToString()); }
 	bool GetCommanderChooses()					{ return m_bCommanderChooses; }
 	void SetCommanderChooses(bool b)			{ m_bCommanderChooses = b; LogEdit("commander_chooses", b.ToString()); }
 	bool GetCommanderRequest()					{ return m_bCommanderRequest; }
@@ -461,6 +466,7 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 		m_fHoldTime = Math.Clamp(m_fHoldTime, 10, 600);
 		m_iGroupsPerSpawn = Math.ClampInt(m_iGroupsPerSpawn, 1, 20);
 		m_fVehicleChance = Math.Clamp(m_fVehicleChance, 0, 100);
+		m_iAutoVehArmed = Math.ClampInt(m_iAutoVehArmed, 0, 2);
 		string now = string.Format("%1/%2/%3/%4/%5/%6", m_fSpawnRadius, m_fSafeRadius, m_fCooldown, m_fLateMin, m_fHoldTime, m_iGroupsPerSpawn);
 		if (was != now)
 			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.WARN, "-", string.Format("spawner_init_clamped spawner=%1 was=%2 now=%3 fields=spawn_r/safe_r/cooldown/late_min/hold/groups", LogName(), was, now));
@@ -652,6 +658,7 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 		context.WriteValue("groups_per_spawn", m_iGroupsPerSpawn);
 		context.WriteValue("crewed", m_bCrewed);
 		context.WriteValue("vehicle_chance", m_fVehicleChance);
+		context.WriteValue("auto_veh_armed", m_iAutoVehArmed);
 		context.WriteValue("chooses", m_bCommanderChooses);
 		context.WriteValue("stock_mode", stock);
 		context.WriteValue("safe_radius", m_fSafeRadius);
@@ -695,6 +702,7 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 		context.ReadValue("groups_per_spawn", m_iGroupsPerSpawn);
 		context.ReadValue("crewed", m_bCrewed);
 		context.ReadValue("vehicle_chance", m_fVehicleChance);
+		context.ReadValue("auto_veh_armed", m_iAutoVehArmed);
 		context.ReadValue("chooses", m_bCommanderChooses);
 		context.ReadValue("stock_mode", stock);
 		context.ReadValue("safe_radius", m_fSafeRadius);
@@ -2431,7 +2439,11 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 				if (!orderVeh.IsEmpty())
 				{
 					if (m_bCrewed)
+					{
 						crew = 1;
+						if (VehicleCost(orderVeh) >= 4)
+							crew = 2;
+					}
 					points += VehicleCost(orderVeh);
 					DCO_Perf.Count("spawner:vehicle_auto");
 					DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("spawner_vehicle_give spawner=%1 group=%2 men=%3 vehicle=%4", LogName(), EntryLabel(entry), soldiers, orderVeh));
@@ -3262,7 +3274,13 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 
 	protected ResourceName AutoVehicle(FactionKey fk, int men, bool ammo = false)
 	{
-		string key = string.Format("%1:%2:%3:%4", fk, men, DCO_Util.B01(m_bCrewed), DCO_Util.B01(ammo));
+		int maxCost = 2;
+		if (!ammo && m_bCrewed && m_iAutoVehArmed == 1)
+			maxCost = 4;
+		else if (!ammo && m_bCrewed && m_iAutoVehArmed >= 2)
+			maxCost = 8;
+		int bestCost;
+		string key = string.Format("%1:%2:%3:%4:%5", fk, men, DCO_Util.B01(m_bCrewed), DCO_Util.B01(ammo), maxCost);
 		if (!s_mAutoVeh)
 			s_mAutoVeh = new map<string, ResourceName>();
 		ResourceName best;
@@ -3285,7 +3303,8 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 			{
 				if (!e || !e.IsEnabled())
 					continue;
-				if (e.HasEditableEntityLabel(EEditableEntityLabel.VEHICLE_HELICOPTER) || e.HasEditableEntityLabel(EEditableEntityLabel.VEHICLE_AIRPLANE) || VehicleCost(e.GetPrefab()) > 2)
+				int cost = VehicleCost(e.GetPrefab());
+				if (e.HasEditableEntityLabel(EEditableEntityLabel.VEHICLE_HELICOPTER) || e.HasEditableEntityLabel(EEditableEntityLabel.VEHICLE_AIRPLANE) || cost > maxCost)
 					continue;
 				string n = e.GetPrefab();
 				n.ToLower();
@@ -3300,7 +3319,7 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 					best = e.GetPrefab();
 					break;
 				}
-				if (n.Contains("helicopter") || n.Contains("conflict") || n.Contains("armed") || n.Contains("tanker") || n.Contains("fuel") || n.Contains("arsenal") || n.Contains("ammo") || n.Contains("repair") || n.Contains("engineer") || n.Contains("command") || n.Contains("ambulance") || n.Contains("supply"))
+				if (n.Contains("helicopter") || n.Contains("conflict") || (maxCost <= 2 && n.Contains("armed")) || n.Contains("tanker") || n.Contains("fuel") || n.Contains("arsenal") || n.Contains("ammo") || n.Contains("repair") || n.Contains("engineer") || n.Contains("command") || n.Contains("ambulance") || n.Contains("supply"))
 					continue;
 				int pilot, turret, cargo;
 				DCO_GroupPresets.SeatsOf(e.GetPrefab(), pilot, turret, cargo);
@@ -3308,9 +3327,10 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 				if (!m_bCrewed)
 					seats += pilot;
 				seen++;
-				if (pilot <= 0 || turret > 0 || seats < men || seats >= bestSeats)
+				if (pilot <= 0 || (turret > 0 && maxCost <= 2) || seats < men || cost < bestCost || (cost == bestCost && seats >= bestSeats))
 					continue;
 				bestSeats = seats;
+				bestCost = cost;
 				best = e.GetPrefab();
 			}
 		}
@@ -3318,7 +3338,7 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 		string why = "fits";
 		if (best.IsEmpty())
 			why = "no_fit";
-		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("spawner_vehicle_auto spawner=%1 faction=%2 men=%3 vehicle=%4 seats=%5 candidates=%6 why=%7", LogName(), fk, men, best, bestSeats, seen, why));
+		DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("spawner_vehicle_auto spawner=%1 faction=%2 men=%3 vehicle=%4 seats=%5 candidates=%6 why=%7 cost=%8 type=%9", LogName(), fk, men, best, bestSeats, seen, why, bestCost, m_iAutoVehArmed));
 		return best;
 	}
 
@@ -3453,7 +3473,10 @@ class DCO_CommanderSpawnerComponent : ScriptComponent
 		{
 			util.DCO_SetWantedRole(2, -1);
 			DCO_Perf.Count("spawner:truck_team");
-			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("spawner_truck_team spawner=%1 group=%2 cmd=%3 vehicle=%4", LogName(), grp, uid, vehicle != null));
+			float supplies = -1;
+			if (DCO_Logistics.HasResupplyStation(vehicle))
+				supplies = DCO_LogiSupply.FillTruck(vehicle);
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, "-", string.Format("spawner_truck_team spawner=%1 group=%2 cmd=%3 vehicle=%4 supplies=%5", LogName(), grp, uid, vehicle != null, Math.Round(supplies)));
 		}
 		bool ok = util.GetMyCommander() != null;
 		string how = "direct";

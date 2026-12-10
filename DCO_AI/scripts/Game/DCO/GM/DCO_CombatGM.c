@@ -27,6 +27,13 @@ class DCO_CombatMGRangeAttribute : DCO_GlobalFloatAttribute
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
+class DCO_T_LR_MaxMulAttribute : DCO_TuneFloatAttribute
+{
+	override protected string Key() { return "lr.max_mul"; }
+	override protected float Def() { return 2.0; }
+}
+
+[BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_CombatShareBuildingsAttribute : DCO_GlobalBoolAttribute
 {
 	override protected bool Get(DCO_GlobalAIComponent cfg) { return cfg.GetShareBuildings(); }

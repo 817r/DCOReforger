@@ -22,6 +22,15 @@ modded class AICommander_BaseComponent
 	{
 		if (wantedCaps < 0)
 			wantedCaps = DefaultCapabilitiesForTask(task);
+		if (targetObj && m_Ops && task != DCO_EGroupTask.RECON && task != DCO_EGroupTask.PATROL)
+		{
+			DCO_ObjectiveIntel targetIntel = m_Ops.GetIntel(targetObj);
+			if (targetIntel.m_bArmor || ((targetIntel.m_iVehicle > 0 || targetIntel.m_iArmorN > 0) && DCO_Util.NowS() - targetIntel.m_fCompAt <= 600.0))
+			{
+				wantedCaps = wantedCaps | DCO_EAIGroupCapabilities.ANTI_ARMOR;
+				DCO_Perf.Count("pick:want_at");
+			}
+		}
 
 		if (m_iPhaseBudget == 0)
 			return null;
@@ -83,6 +92,16 @@ modded class AICommander_BaseComponent
 				continue;
 
 			if (IsGroupBusy(grp))
+				continue;
+
+			bool offPick = purpose == 0 && (jobMask & 15) != 0 && (jobMask & 112) == 0;
+			if (offPick && grp.m_bDCOReserve && !m_bAllIn && !m_bDCOReserveOnly)
+			{
+				DCO_Perf.Count("pick:skip_reserve");
+				continue;
+			}
+
+			if (!offPick && (purpose == 1 || (jobMask & 240) != 0) && !DCO_CanDefend(grp))
 				continue;
 
 			if (!DCO_GroupJobs.Gate(this, grp, jobMask, "idle_pick"))
@@ -155,6 +174,16 @@ modded class AICommander_BaseComponent
 					score = strengthPct;
 					if (grp.HasMG())
 						score += 30.0;
+					if (grp.DCO_ProfileGpmg() > 0)
+					{
+						score += 15.0;
+						DCO_Perf.Count("sbf:gpmg_bonus");
+					}
+					if (grp.DCO_ProfileMarksmen() > 0)
+					{
+						score += 15.0;
+						DCO_Perf.Count("sbf:marksman_bonus");
+					}
 					if (DCO_GroupJobs.Dedicated(grp, DCO_EGroupJob.SBF, 3))
 					{
 						score += DCO_GroupJobs.DEDICATED_BONUS;
@@ -188,6 +217,14 @@ modded class AICommander_BaseComponent
 			{
 				score += 1.0;
 				DCO_Perf.Count("grpjob:first_tiebreak");
+			}
+
+			if ((task == DCO_EGroupTask.ATTACK || task == DCO_EGroupTask.FLANK) && !armor && grp.m_bDCOLowAmmo)
+			{
+				score -= 40.0;
+				DCO_Perf.Count("pick:low_ammo");
+				if (DCO_GroupJobs.LogDue(DCO_Log.IdGroup(SCR_AIGroup.Cast(grp.GetOwner())) + "|pick_low", 120.0))
+					DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("pick_low_ammo cmd=%1 grp=%2 task=%3 penalty=40", m_sCommanderUID, DCO_Log.IdGroup(SCR_AIGroup.Cast(grp.GetOwner())), typename.EnumToString(DCO_EGroupTask, task)));
 			}
 
 			float distSq = vector.DistanceSq(grp.GetOwner().GetOrigin(), targetPos);
@@ -229,7 +266,8 @@ modded class AICommander_BaseComponent
 
 		float preemptTime = DCO_Util.NowS();
 
-		DCO_GroupUtilityComponent preempted = TryFindPreemptableGroup(task, targetPos, targetObj, preemptTime, armor);
+		bool offPre = purpose == 0 && (jobMask & 15) != 0 && (jobMask & 112) == 0;
+		DCO_GroupUtilityComponent preempted = TryFindPreemptableGroup(task, targetPos, targetObj, preemptTime, armor, jobMask, offPre, purpose);
 		if (preempted)
 		{
 			if (m_iPhaseBudget > 0)
@@ -274,6 +312,8 @@ modded class AICommander_BaseComponent
 				&& oldObj.GetCurrentAssignedGroupCount(m_sFactionKey) <= 0)
 			{
 				oldObj.SetObjectiveState(m_sFactionKey, CMD_EObjectiveState.PENDING);
+				DCO_Perf.Count("obj_reset_preempt");
+				DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("obj_reset_preempt cmd=%1 obj=%2 grp=%3", m_sCommanderUID, oldObj.GetLogName(), DCO_Log.IdGroup(SCR_AIGroup.Cast(grp.GetOwner()))));
 			}
 		}
 
@@ -284,7 +324,15 @@ modded class AICommander_BaseComponent
 		m_mLastPreemptTime.Set(grp, worldTime);
 	}
 
-	protected DCO_GroupUtilityComponent TryFindPreemptableGroup(DCO_EGroupTask task, vector targetPos, CMD_AICommanderObjectiveComponent targetObj, float worldTime, bool armor = false)
+	bool DCO_RevokeTask(DCO_GroupUtilityComponent grp)
+	{
+		if (!grp || DCO_PreemptionUtility.IsHardProtected(grp))
+			return false;
+		ReleasePreemptedGroup(grp, DCO_Util.NowS());
+		return true;
+	}
+
+	protected DCO_GroupUtilityComponent TryFindPreemptableGroup(DCO_EGroupTask task, vector targetPos, CMD_AICommanderObjectiveComponent targetObj, float worldTime, bool armor = false, int jobMask = 0, bool offPick = false, int purpose = 0)
 	{
 		if (!m_bEnablePreemption)
 			return null;
@@ -317,6 +365,15 @@ modded class AICommander_BaseComponent
 			if (!grp.CanItHaveOrder())
 				continue;
 
+			if (offPick && grp.m_bDCOReserve && !m_bAllIn && !m_bDCOReserveOnly)
+			{
+				DCO_Perf.Count("preempt:skip_reserve");
+				continue;
+			}
+
+			if (!offPick && (purpose == 1 || (jobMask & 240) != 0) && !DCO_CanDefend(grp))
+				continue;
+
 			if (DCO_PreemptionUtility.IsHardProtected(grp))
 				continue;
 
@@ -326,7 +383,7 @@ modded class AICommander_BaseComponent
 			if (grp.IsInContact())
 				continue;
 
-			if (!DCO_GroupJobs.Gate(this, grp, DCO_GroupJobs.OfTask(task), "preempt"))
+			if (!DCO_GroupJobs.Gate(this, grp, jobMask, "preempt"))
 				continue;
 
 			CMD_AICommanderObjectiveComponent curObj = grp.GetGroupObjective();
@@ -374,6 +431,135 @@ modded class AICommander_BaseComponent
 
 		ReleasePreemptedGroup(best, worldTime);
 		return best;
+	}
+
+	protected float m_fDCODraftAt = -1000;
+
+	int DCO_DraftDefenders(CMD_AICommanderObjectiveComponent target, int want, float worldTime, float needMen = 0, int maxForMen = 0)
+	{
+		if (!target || (want <= 0 && needMen <= 0) || DCO_Ctx.TuneForCmd(this, "tac.draft_defenders", 1.0) <= 0)
+			return 0;
+		if (worldTime - m_fDCODraftAt < DCO_Ctx.TuneForCmd(this, "tac.draft_cd_s", 120.0))
+		{
+			DCO_Perf.Count("tac:draft_cooldown");
+			return 0;
+		}
+		int keep = Math.Max(1, Math.Round(DCO_Ctx.TuneForCmd(this, "tac.draft_keep", 1.0)));
+		float minMen = DCO_Ctx.TuneForCmd(this, "tac.min_attack_men", 3.0);
+		int drafted;
+		float men;
+		while (drafted < want || (men < needMen && drafted < maxForMen))
+		{
+			DCO_GroupUtilityComponent best;
+			int bestScore = -1;
+			int bestLeft;
+			foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
+			{
+				int kind = DCO_DraftKind(g, target, minMen);
+				if (kind == 0)
+					continue;
+				int score = g.GetUnitCount() * 10;
+				if (kind == 1)
+					score += 5;
+				if (score <= bestScore)
+					continue;
+				int left = -1;
+				if (kind == 2)
+				{
+					left = DCO_HoldersOn(g.GetGroupObjective()) - 1;
+					if (left < keep)
+						continue;
+				}
+				if (!DCO_AttackFit(g))
+					continue;
+				best = g;
+				bestScore = score;
+				bestLeft = left;
+			}
+			if (!best)
+				break;
+			string fromName = "patrol";
+			if (bestLeft >= 0)
+				fromName = best.GetGroupObjective().GetLogName();
+			else if (best.GetTask() == DCO_EGroupTask.NONE)
+				fromName = "consolidate";
+			int bestUnits = best.GetUnitCount();
+			if (m_Ops)
+				m_Ops.ConsolidateDrop(best);
+			best.m_iDCODefRole = DCO_EDefRole.NONE;
+			best.DCO_SetHold(0);
+			ReleasePreemptedGroup(best, worldTime);
+			drafted++;
+			men += bestUnits;
+			DCO_Perf.Count("tac:draft_defender");
+			DCO_Log.Write(DCO_ELogChannel.CMD, DCO_ELogLevel.INFO, DCO_Log.IdCmd(this), string.Format("tac_draft cmd=%1 grp=%2 units=%3 from=%4 left=%5 for=%6 want=%7 men=%8 need_men=%9", m_sCommanderUID, DCO_Log.IdGroup(SCR_AIGroup.Cast(best.GetOwner())), bestUnits, fromName, bestLeft, target.GetLogName(), want, Math.Round(men), Math.Round(needMen)));
+		}
+		if (drafted > 0)
+			m_fDCODraftAt = worldTime;
+		else
+			DCO_Perf.Count("tac:draft_none");
+		return drafted;
+	}
+
+	protected int DCO_DraftKind(DCO_GroupUtilityComponent g, CMD_AICommanderObjectiveComponent target, float minMen)
+	{
+		if (!g || !g.GetOwner() || g.IsPlayerGroup() || g.IsDedicatedTransport() || g.IsMortar() || g.IsArmor() || g.IsInTransport())
+			return 0;
+		if (g.m_bDCOReserve && !m_bAllIn && !m_bDCOReserveOnly)
+			return 0;
+		if (g.GetUnitCount() < minMen || g.IsInContact() || !g.CanItHaveOrder() || !g.CanCommanderOverrideRole() || DCO_PreemptionUtility.IsHardProtected(g))
+			return 0;
+		if (!DCO_GroupJobs.Allows(g, DCO_GroupJobs.AnyCombat() | DCO_EGroupJob.RESERVE))
+			return 0;
+		DCO_EGroupTask t = g.GetTask();
+		if (t == DCO_EGroupTask.PATROL)
+			return 1;
+		if (t == DCO_EGroupTask.NONE)
+		{
+			if (g.DCO_IsHeld() && m_Ops && m_Ops.ConsolidateAgeOf(g, DCO_Util.NowS()) >= DCO_Ctx.TuneForCmd(this, "tac.draft_consolidate_min_s", 120.0))
+				return 1;
+			return 0;
+		}
+		if (t != DCO_EGroupTask.DEFEND && t != DCO_EGroupTask.GARRISON)
+			return 0;
+		CMD_AICommanderObjectiveComponent o = g.GetGroupObjective();
+		if (!o || o == target || !o.GetOwner() || !o.IsCapturedBy(m_sFactionKey))
+			return 0;
+		int fr;
+		int en;
+		o.CountNearbyUnitsCached(o.GetThreatRadius(), m_sFactionKey, fr, en, 30.0);
+		if (en > 0 || IsObjectiveContested(o))
+			return 0;
+		return 2;
+	}
+
+	protected int DCO_HoldersOn(CMD_AICommanderObjectiveComponent o)
+	{
+		int holders;
+		foreach (DCO_GroupUtilityComponent h : m_aOwnedGroup)
+		{
+			if (h && h.GetOwner() && h.GetUnitCount() > 0 && h.GetGroupObjective() == o && (h.GetTask() == DCO_EGroupTask.DEFEND || h.GetTask() == DCO_EGroupTask.GARRISON))
+				holders++;
+		}
+		return holders;
+	}
+
+	float DCO_DraftableStrength()
+	{
+		if (DCO_Ctx.TuneForCmd(this, "tac.draft_defenders", 1.0) <= 0)
+			return 0;
+		int keep = Math.Max(1, Math.Round(DCO_Ctx.TuneForCmd(this, "tac.draft_keep", 1.0)));
+		float minMen = DCO_Ctx.TuneForCmd(this, "tac.min_attack_men", 3.0);
+		float sum;
+		foreach (DCO_GroupUtilityComponent g : m_aOwnedGroup)
+		{
+			if (DCO_DraftKind(g, null, minMen) != 2)
+				continue;
+			int holders = DCO_HoldersOn(g.GetGroupObjective());
+			if (holders > keep)
+				sum += 1.0 * g.GetUnitCount() * (holders - keep) / holders;
+		}
+		return sum;
 	}
 
 	protected ref array<float> m_aDCOLostAt = {};

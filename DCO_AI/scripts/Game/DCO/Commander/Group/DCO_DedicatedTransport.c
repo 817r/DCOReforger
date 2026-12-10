@@ -81,6 +81,7 @@ class DCO_TransportTeamComponent : ScriptComponent
 	protected float                     m_fNextAction;
 	protected float                     m_fLastRetarget;
 	protected float                     m_fVehicleCheck;
+	protected float                     m_fDCOLoadAt;
 	protected bool                      m_bHadVehicle;
 	protected bool                      m_bCrewInfantry;
 	protected vector                    m_vProgressPos;
@@ -1500,6 +1501,11 @@ class DCO_TransportTeamComponent : ScriptComponent
 		{
 			m_fVehicleCheck = 0;
 			CheckVehicle(worldTime);
+			if (m_eTeamState == DCO_ETransportTeamState.AVAILABLE && worldTime >= m_fDCOLoadAt)
+			{
+				m_fDCOLoadAt = worldTime + 30.0;
+				DCO_LogiSupply.LoadTruckAtHub(m_Commander, ResolveVehicle());
+			}
 		}
 
 		if (m_eTeamState != DCO_ETransportTeamState.AVAILABLE)

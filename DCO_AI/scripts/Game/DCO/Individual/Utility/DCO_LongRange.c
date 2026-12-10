@@ -44,6 +44,19 @@ class DCO_LongRange
 		return rifle;
 	}
 
+	static float MaxRange(EWeaponType wt)
+	{
+		if (wt != EWeaponType.WT_RIFLE && wt != EWeaponType.WT_HANDGUN && wt != EWeaponType.WT_MACHINEGUN && wt != EWeaponType.WT_SNIPERRIFLE)
+			return float.MAX;
+		float mul = 2.0;
+		DCO_GlobalAIComponent cfg = DCO_GlobalAIComponent.GetInstance();
+		if (cfg)
+			mul = cfg.DCO_TuneF("lr.max_mul", 2.0);
+		if (mul <= 0)
+			return float.MAX;
+		return Math.Round(EffectiveRange(wt) * mul / 10.0) * 10.0;
+	}
+
 	static float CapFireRate(float fireRate, float dist, EWeaponType wt)
 	{
 		if (dist <= EffectiveRange(wt))

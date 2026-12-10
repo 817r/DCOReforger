@@ -50,6 +50,20 @@ class DCO_RpgUnseen
 		return DCO_Stress.T(u, "at.max_m", 350.0);
 	}
 
+	static bool SoftRoll(SCR_AIUtilityComponent u, SCR_AICombatComponent comp, float now)
+	{
+		float use = DCO_Ctx.TuneForU(u, "at.soft_use", 0);
+		if (use <= 0)
+			return false;
+		if (now >= comp.m_fDCOAtSoftRollAt_ms)
+		{
+			comp.m_fDCOAtSoftRollAt_ms = now + 10000.0;
+			comp.m_bDCOAtSoftOk = Math.RandomFloat01() < use;
+			DCO_Perf.Count("rpg_soft_roll:" + DCO_Util.B01(comp.m_bDCOAtSoftOk).ToString());
+		}
+		return comp.m_bDCOAtSoftOk;
+	}
+
 	static bool Fortified(IEntity me, IEntity target)
 	{
 		if (!me || !target)
@@ -125,6 +139,7 @@ class DCO_RpgUnseen
 			return true;
 
 		string why;
+		bool softRoll;
 		float d = vector.Distance(me.GetOrigin(), pos);
 		bool hard;
 		string kind = Kind(u, target, hard);
@@ -147,7 +162,12 @@ class DCO_RpgUnseen
 		else if (!hard && rockets <= 1 && DCO_Specialist.ArmorKnown(u))
 			why = "ammo_last_soft";
 		else if (!hard && NearTargets(u, pos, 10.0) < 2)
-			why = "soft";
+		{
+			if (SoftRoll(u, comp, now))
+				softRoll = true;
+			else
+				why = "soft";
+		}
 		string mode = "unseen";
 		if (seen)
 			mode = "seen";
@@ -164,7 +184,9 @@ class DCO_RpgUnseen
 		comp.m_fDCORpgUnseenAt_ms = now;
 		DCO_Perf.Count("rpg_" + mode + "_fire");
 		DCO_Perf.Count("spec:at_rocket");
-		DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("spec_at_rocket unit=%1 tgt=%2 dist=%3 hard=%4 rockets=%5 kind=%6 seen=%7", DCO_Log.IdUnit(me), DCO_Log.IdUnit(target), Math.Round(d), DCO_Util.B01(hard), rockets, kind, DCO_Util.B01(seen)));
+		if (softRoll)
+			DCO_Perf.Count("rpg_" + mode + "_fire_soft_roll");
+		DCO_Log.Write(DCO_ELogChannel.COMBAT, DCO_ELogLevel.INFO, DCO_Log.IdUnit(me), string.Format("spec_at_rocket unit=%1 tgt=%2 dist=%3 hard=%4 rockets=%5 kind=%6 seen=%7 soft_roll=%8", DCO_Log.IdUnit(me), DCO_Log.IdUnit(target), Math.Round(d), DCO_Util.B01(hard), rockets, kind, DCO_Util.B01(seen), DCO_Util.B01(softRoll)));
 		return true;
 	}
 

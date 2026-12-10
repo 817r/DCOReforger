@@ -192,8 +192,8 @@ class DCO_ArtyClusterCooldownAttribute : DCO_CommanderThreatBaseAttribute
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]
 class DCO_CommanderReservePercentAttribute : DCO_CommanderSupportBaseAttribute
 {
-	override protected bool Read(AICommander_BaseComponent cmd, out float value) { value = cmd.GetReservePercent(); return true; }
-	override protected void Write(AICommander_BaseComponent cmd, float value) { cmd.SetReservePercent(value); }
+	override protected bool Read(AICommander_BaseComponent cmd, out float value) { value = cmd.DCO_GetReserveSquads(); return true; }
+	override protected void Write(AICommander_BaseComponent cmd, float value) { cmd.DCO_SetReserveSquads(value); }
 }
 
 [BaseContainerProps(), SCR_BaseEditorAttributeCustomTitle()]

@@ -6768,7 +6768,7 @@ class DCO_SettingsDialogUI : EditorMenuBase
 	{
 		if (row.m_iKind == DCO_ESetKind.TEXT || ShowsMixed(row))
 			return false;
-		if (row.m_sClass == "DCO_CommanderPresetLoadAttribute" || row.m_sClass == "DCO_GlobalStartupPromptAttribute")
+		if (row.m_sClass == "DCO_CommanderPresetLoadAttribute" || row.m_sClass == "DCO_GlobalStartupPromptAttribute" || row.m_sClass == "DCO_GlobalLogModeAttribute")
 			return false;
 		return true;
 	}
@@ -6831,7 +6831,7 @@ class DCO_SettingsDialogUI : EditorMenuBase
 			if (r >= 0)
 			{
 				DCO_SetRow row = m_aRows[r];
-				if (row.m_iKind == DCO_ESetKind.TEXT || row.m_sClass == "DCO_CommanderPresetLoadAttribute")
+				if (row.m_iKind == DCO_ESetKind.TEXT || row.m_sClass == "DCO_CommanderPresetLoadAttribute" || row.m_sClass == "DCO_GlobalLogModeAttribute")
 					continue;
 				if (!Same(row.m_vCur, values[i]) || ShowsMixed(row))
 				{

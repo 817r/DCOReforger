@@ -400,10 +400,10 @@ class DCO_ArmorPair
 				continue;
 			if (t.m_eCategory != EAITargetInfoCategory.DETECTED && t.m_eCategory != EAITargetInfoCategory.IDENTIFIED)
 				continue;
-			FactionAffiliationComponent fac = FactionAffiliationComponent.Cast(t.m_Entity.FindComponent(FactionAffiliationComponent));
-			if (!fac || !fac.GetAffiliatedFaction())
+			Faction dcoSeenF = DCO_Util.SeenFaction(t.m_Entity);
+			if (!dcoSeenF)
 				continue;
-			au.m_Perception.AddOrUpdateGunshot(t.m_Entity, t.m_vWorldPos, fac.GetAffiliatedFaction(), pmNow, false);
+			au.m_Perception.AddOrUpdateGunshot(t.m_Entity, t.m_vWorldPos, dcoSeenF, pmNow, false);
 			n++;
 		}
 		if (n > 0)

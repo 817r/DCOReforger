@@ -272,10 +272,7 @@ class DCO_Hearing
 
 	protected static Faction FactionOf(IEntity ent)
 	{
-		FactionAffiliationComponent fac = FactionAffiliationComponent.Cast(ent.FindComponent(FactionAffiliationComponent));
-		if (!fac)
-			return null;
-		return fac.GetAffiliatedFaction();
+		return DCO_Util.SeenFaction(ent);
 	}
 
 	static bool V2()

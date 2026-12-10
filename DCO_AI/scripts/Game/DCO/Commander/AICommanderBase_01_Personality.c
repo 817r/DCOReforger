@@ -4,7 +4,8 @@ modded class AICommander_BaseComponent
 	{
 		if (m_bAllIn)
 			return 0;
-		return Math.Clamp(m_fReservePercent / 100.0 * m_fDefendSharePerReserve, m_fDefendShareMin, 1);
+		float squads = Math.Max(m_aOwnedGroup.Count(), 1);
+		return Math.Clamp(m_iReserveSquads / squads * m_fDefendSharePerReserve, m_fDefendShareMin, 1);
 	}
 
 	DCO_ReinfBoard DCO_Reinf()

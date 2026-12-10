@@ -169,6 +169,7 @@ modded class SCR_CharacterDamageManagerComponent
 				m_aDCOHitAt.RemoveOrdered(0);
 			DCO_Dev.OnHit(GetOwner(), attacker);
 			DCO_IndLearn.OnDamage(GetOwner(), attacker);
+			DCO_Disguise.Suspect(attacker, 1.0, "harm");
 			DCO_Beaten.OnDamage(GetOwner(), attacker);
 			DCO_GroupUtilityComponent.DCO_LodWakeFor(GetOwner(), "damage");
 			DCO_BtWatch.Combat();

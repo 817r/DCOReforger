@@ -1,6 +1,6 @@
 class DCO_SuppressGate
 {
-	static bool Allowed(SCR_AIUtilityComponent u, vector target, string path, float minFrac = 0.4)
+	static bool Allowed(SCR_AIUtilityComponent u, vector target, string path, float minFrac = 0.4, float eyeOverride = -1)
 	{
 		if (!u || !u.m_OwnerEntity)
 			return false;
@@ -13,6 +13,8 @@ class DCO_SuppressGate
 			if (st == ECharacterStance.CROUCH || st == ECharacterStance.PRONE)
 				eye = 1.0;
 		}
+		if (eyeOverride > 0)
+			eye = eyeOverride;
 		vector from = me.GetOrigin() + Vector(0, eye, 0);
 		vector to = target + Vector(0, 1.0, 0);
 		vector dir = to - from;

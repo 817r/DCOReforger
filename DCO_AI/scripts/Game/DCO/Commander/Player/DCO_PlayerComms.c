@@ -8,6 +8,68 @@ enum DCO_ERadioKind
 
 class DCO_PlayerComms
 {
+	protected static float s_fGmAt = -100;
+	protected static bool s_bGmOpen;
+
+	static bool GmEditorOpen()
+	{
+		float now = DCO_Util.NowS();
+		if (now >= s_fGmAt && now - s_fGmAt < 2.0)
+			return s_bGmOpen;
+		s_fGmAt = now;
+		bool open = false;
+		SCR_EditorManagerCore core = SCR_EditorManagerCore.Cast(SCR_EditorManagerCore.GetInstance(SCR_EditorManagerCore));
+		if (core)
+		{
+			array<SCR_EditorManagerEntity> editors = {};
+			core.GetEditorEntities(editors);
+			foreach (SCR_EditorManagerEntity editor : editors)
+			{
+				if (editor && !editor.IsLimited() && editor.IsOpened())
+				{
+					open = true;
+					break;
+				}
+			}
+		}
+		if (open != s_bGmOpen)
+		{
+			s_bGmOpen = open;
+			DCO_Log.Write(DCO_ELogChannel.SYS, DCO_ELogLevel.INFO, "-", string.Format("stats_card_gate gm_open=%1", DCO_Util.B01(open)));
+		}
+		return s_bGmOpen;
+	}
+
+	protected static float s_fEmptyAt = -100;
+	protected static float s_fEmptySince = -1;
+	protected static int s_iEmptyMode;
+
+	static int EmptyServerMode()
+	{
+		float now = DCO_Util.NowS();
+		if (now >= s_fEmptyAt && now - s_fEmptyAt < 5.0)
+			return s_iEmptyMode;
+		s_fEmptyAt = now;
+		int setting = Math.Round(DCO_Ctx.TuneG("cmd.empty_server", 0));
+		int players = 1;
+		if (GetGame().GetPlayerManager())
+			players = GetGame().GetPlayerManager().GetPlayerCount();
+		if (players > 0 || setting <= 0)
+			s_fEmptySince = -1;
+		else if (s_fEmptySince < 0 || s_fEmptySince > now)
+			s_fEmptySince = now;
+		int active = 0;
+		if (s_fEmptySince >= 0 && now - s_fEmptySince >= 120.0)
+			active = setting;
+		if (active != s_iEmptyMode)
+		{
+			s_iEmptyMode = active;
+			DCO_Perf.Count("empty_server:mode_" + active.ToString());
+			DCO_Log.Write(DCO_ELogChannel.SYS, DCO_ELogLevel.INFO, "-", string.Format("empty_server mode=%1 players=%2 setting=%3", active, players, setting));
+		}
+		return s_iEmptyMode;
+	}
+
 	static void SendToGameMasters(string title, string text)
 	{
 		if (!Replication.IsServer())
